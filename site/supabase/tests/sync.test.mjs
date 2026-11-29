@@ -52,6 +52,8 @@ test('sync completo: insere, depois não muda nada, depois só o que mudou', asy
   let r = await aplicarCompleto(db, lote);
   assert.equal(r.novos, 3);
   assert.equal(r.alterados, 0);
+  assert.deepEqual(r.itens.map((i) => [i.cod_red, i.tipo]).sort(), [[100, 'novo'], [101, 'novo'], [102, 'novo']]);
+  assert.equal(r.itens.find((i) => i.cod_red === 101).depois.nome, 'PROTETOR SOLAR');
   assert.equal(r.visibilidadeMudou, 2); // 102 entrou sem estoque
 
   r = await aplicarCompleto(db, lote);
@@ -62,6 +64,8 @@ test('sync completo: insere, depois não muda nada, depois só o que mudou', asy
   const lote2 = lote.map((p) => (p.cod_red === 100 ? { ...p, preco: 8.5 } : p));
   r = await aplicarCompleto(db, lote2);
   assert.deepEqual([r.novos, r.alterados], [0, 1]);
+  // a lista para a revisão traz só o que mudou, com antes e depois
+  assert.deepEqual(r.itens, [{ cod_red: 100, tipo: 'alterado', campos: ['preco'], antes: { preco: 9 }, depois: { preco: 8.5 } }]);
   const [p101] = (await db.query(`select descricao, destaque, publicado from public.produtos where cod_red = 101`)).rows;
   assert.deepEqual(p101, { descricao: 'texto do admin', destaque: true, publicado: false });
 });
@@ -70,6 +74,7 @@ test('sync completo zera estoque de quem saiu do ERP', async () => {
   const so100 = [linhaParaProduto(erp({ vlr_venda: '10.00', prc_desconto: '15' }), F)];
   const r = await aplicarCompleto(db, so100);
   assert.equal(r.zerados, 1); // 101 tinha estoque 3; 102 já era 0
+  assert.deepEqual(r.itens.find((i) => i.tipo === 'zerado'), { cod_red: 101, tipo: 'zerado', campos: ['estoque'], antes: { estoque: 3 }, depois: { estoque: 0 } });
   const [p] = (await db.query(`select estoque from public.produtos where cod_red = 101`)).rows;
   assert.equal(p.estoque, 0);
 });

@@ -135,6 +135,14 @@ async function fecharRegistro(r, { ok, lidos = null, resultado = null, site = fa
       // pedidos do botão atendidos por esta execução
       await r.reg.query(`update public.sync_pedidos set status = $2, concluido_em = now(), execucao_id = $1
           where status = 'sincronizando'`, [r.id, ok ? 'concluido' : 'erro']);
+      // produtos novos, alterados e que saíram (sync completo), para a revisão no painel (0012)
+      const itens = resultado?.itens ?? [];
+      for (let i = 0; i < itens.length; i += 1000) {
+        await r.reg.query(`insert into public.sync_execucao_itens (execucao_id, cod_red, tipo, campos, antes, depois)
+            select $1, x.cod_red, x.tipo, x.campos, x.antes, x.depois
+            from jsonb_to_recordset($2::jsonb) as x(cod_red bigint, tipo text, campos text[], antes jsonb, depois jsonb)
+            on conflict do nothing`, [r.id, JSON.stringify(itens.slice(i, i + 1000))]);
+      }
     }
   } catch (e) {
     log(`aviso: não consegui registrar a execução (${e.message}).`);

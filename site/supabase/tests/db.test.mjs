@@ -389,3 +389,22 @@ test('horários do sync configuráveis e decisão do que rodar (0011)', async ()
   // cliente não lê a configuração
   assert.equal((await as('authenticated', U.a, () => rows('select * from public.config_sync'))).length, 0);
 });
+
+test('revisão dos produtos de uma sincronização: só a equipe vê e marca (0012)', async () => {
+  const [{ id }] = await rows(`insert into public.sync_execucoes (modo, origem, fim, ok, novos, alterados) values ('completo', 'agendado', now(), true, 1, 1) returning id`);
+  await db.exec(`insert into public.sync_execucao_itens (execucao_id, cod_red, tipo, campos, antes, depois) values
+    (${id}, 1, 'alterado', '{preco}', '{"preco": 9}', '{"preco": 8.5}'),
+    (${id}, 2, 'novo', '{}', null, '{"nome": "Losartana 50mg"}')`);
+  assert.equal((await as('authenticated', U.a, () => rows('select * from public.sync_execucao_itens'))).length, 0);
+  assert.equal((await as('authenticated', U.equipe, () => rows('select * from public.sync_execucao_itens where execucao_id = $1', [id]))).length, 2);
+  await rejects(as('authenticated', U.a, () => rows('select public.admin_revisar_sync($1, null)', [id])), /sem_permissao/);
+
+  const [{ n }] = await as('authenticated', U.equipe, () => rows('select public.admin_revisar_sync($1, $2) as n', [id, [1]]));
+  assert.equal(n, 1);
+  let marcados = await rows('select cod_red from public.sync_execucao_itens where execucao_id = $1 and revisado_em is not null', [id]);
+  assert.deepEqual(marcados.map((x) => Number(x.cod_red)), [1]);
+  await as('authenticated', U.equipe, () => rows('select public.admin_revisar_sync($1, null)', [id])); // todos
+  await as('authenticated', U.equipe, () => rows('select public.admin_revisar_sync($1, $2, false)', [id, [2]])); // desmarca
+  marcados = await rows('select cod_red from public.sync_execucao_itens where execucao_id = $1 and revisado_em is not null order by 1', [id]);
+  assert.deepEqual(marcados.map((x) => Number(x.cod_red)), [1]);
+});

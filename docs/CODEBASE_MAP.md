@@ -240,6 +240,12 @@ sequenceDiagram
   - A aba Configurações também lista as últimas 15 execuções.
   - **Alerta de atraso na aba Produtos:** dentro da janela do estoque, avisa depois de 2 intervalos + 30 min sem sincronizar; fora dela, depois de 26 h.
   - `agendar-sync.ps1` apaga as tarefas antigas ("Sync estoque", "Sync completo", "Sync sob demanda").
+- **Revisão dos produtos sincronizados** (migration `0012_revisao_sync.sql`):
+  - `aplicarCompleto` (`lib/gravar-supabase.mjs`) devolve `itens`: cada produto novo, alterado ou zerado, com `campos`, `antes` e `depois` (função `diferencas`); `sync-erp.mjs` grava a lista em `sync_execucao_itens`.
+  - No painel, os números da sincronização completa ("13 novos, 19 alterados") nas abas Produtos e Configurações abrem a janela de `src/scripts/revisao-sync.ts`.
+  - **Abas da janela:** Novos, Preço e dados, Só estoque e Saíram do sistema. Cada produto mostra o que mudou (antes → depois), a foto e avisos (sem foto, sem descrição, oculto, bloqueado, prescrição).
+  - **Ações:** botões Fotos e Descrição e a caixa "revisado", gravada por `admin_revisar_sync`.
+  - **Na aba Produtos**, Fotos e Descrição abrem as janelas da própria página. **Em Configurações**, abrem `/admin/produtos/?cod=…&abrir=fotos|descricao` em nova guia.
 - **Registro (migration `0010_sincronizacao.sql`):**
   - cada execução fica em `sync_execucoes` (modo, origem, início e fim, contagens, erro, se disparou o site);
   - o botão **Sincronizar** da aba Produtos do painel chama `pedir_sincronizacao()`, que grava em `sync_pedidos` sem duplicar pedidos pendentes;

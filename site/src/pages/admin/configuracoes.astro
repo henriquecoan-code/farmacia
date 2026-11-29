@@ -1,5 +1,8 @@
 ---
 import Admin from '../../layouts/Admin.astro';
+import { fotosPorEan } from '../../lib/catalogo';
+// Fotos tiradas na farmácia (public/produtos/<EAN>.webp), para as miniaturas da revisão
+const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
 ---
 <Admin title="Configurações" ativo="configuracoes">
   <div class="adm-cab">
@@ -65,9 +68,12 @@ import Admin from '../../layouts/Admin.astro';
     </div>
   </section>
 
+  <script id="fotos-farmacia" type="application/json" set:html={fotosFarmacia}></script>
+
   <script>
     import { exigirEquipe } from '../../scripts/admin';
     import { cliente, esc, dataHora, mensagemErro } from '../../scripts/sessao';
+    import { abrirRevisao, linksResultado, type Aba } from '../../scripts/revisao-sync';
 
     await exigirEquipe();
     const sb = cliente();
@@ -144,13 +150,20 @@ import Admin from '../../layouts/Admin.astro';
       corpo.innerHTML = data.map((e: any) => {
         const dur = e.fim ? `${Math.max(1, Math.round((new Date(e.fim).getTime() - new Date(e.inicio).getTime()) / 1000))} s` : '—';
         const res = e.ok === null ? '<span class="st st--and">em andamento</span>'
-          : e.ok ? `<span class="st st--ok">ok</span> ${esc([e.novos && `${e.novos} novo(s)`, e.alterados && `${e.alterados} alterado(s)`, e.zerados && `${e.zerados} sem estoque`].filter(Boolean).join(', ') || 'nada mudou')}`
+          : e.ok ? `<span class="st st--ok">ok</span> ${e.modo === 'completo' ? linksResultado(e)
+              : esc([e.alterados && `${e.alterados} alterado(s)`, e.zerados && `${e.zerados} sem estoque`].filter(Boolean).join(', ') || 'nada mudou')}`
             : `<span class="st st--erro">erro</span> <small>${esc(e.erro ?? '')}</small>`;
         return `<tr><td>${dataHora(e.inicio)}</td><td>${e.modo === 'completo' ? 'Completa' : 'Estoque'}</td><td>${esc(ORIGEM[e.origem] ?? e.origem)}</td>
           <td>${dur}</td><td>${res}</td><td>${e.site_disparado ? 'republicado' : '—'}</td></tr>`;
       }).join('');
     }
     document.querySelector('[data-atualizar-hist]')!.addEventListener('click', carregarHistorico);
+    // "13 novos · 19 alterados" abre a revisão; Fotos/Descrição abrem a aba Produtos em nova guia
+    const fotosFarmacia: Record<string, string> = JSON.parse(document.getElementById('fotos-farmacia')!.textContent || '{}');
+    document.querySelector('[data-hist]')!.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-revisao]');
+      if (b) abrirRevisao({ sb, execucaoId: Number(b.dataset.revisao), aba: b.dataset.revisaoAba as Aba, fotosFarmacia });
+    });
 
     await Promise.all([carregarConfig(), carregarHistorico()]);
   </script>

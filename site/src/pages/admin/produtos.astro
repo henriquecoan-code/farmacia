@@ -87,6 +87,7 @@ const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
     import { exigirEquipe } from '../../scripts/admin';
     import { cliente, brl, esc, mensagemErro } from '../../scripts/sessao';
     import { urlFoto } from '../../lib/url';
+    import { abrirRevisao, atualizarRevisao, linksResultado, type Aba } from '../../scripts/revisao-sync';
 
     await exigirEquipe();
     const sb = cliente();
@@ -210,12 +211,17 @@ const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
       ]);
       if (error) { syncTxt.textContent = 'Última sincronização: indisponível (aplique as migrations 0010 e 0011).'; syncBtn.disabled = true; return null; }
       const partes: string[] = [];
+      // Números da completa abrem a revisão dos produtos novos e alterados (migration 0012)
+      const resumo = (e: any) => (e.ok ? (e.modo === 'completo' ? linksResultado(e)
+        : [e.alterados && `${e.alterados} alterado(s)`, e.zerados && `${e.zerados} sem estoque`].filter(Boolean).join(', ') || 'nada mudou') : 'com erro');
       if (ultima) {
         const tipo = ultima.modo === 'completo' ? 'completa' : 'do estoque';
-        const qtd = ultima.ok
-          ? [ultima.novos && `${ultima.novos} novo(s)`, ultima.alterados && `${ultima.alterados} alterado(s)`, ultima.zerados && `${ultima.zerados} sem estoque`].filter(Boolean).join(', ') || 'nada mudou'
-          : 'com erro';
-        partes.push(`Última sincronização ${tipo}: <strong>${quando(ultima.fim)}</strong> (${qtd})`);
+        partes.push(`Última sincronização ${tipo}: <strong>${quando(ultima.fim)}</strong> (${resumo(ultima)})`);
+        if (ultima.modo !== 'completo') {
+          const { data: completa } = await sb.from('sync_execucoes').select('*').eq('modo', 'completo').not('fim', 'is', null)
+            .order('inicio', { ascending: false }).limit(1).maybeSingle();
+          if (completa) partes.push(`completa: ${quando(completa.fim)} (${resumo(completa)})`);
+        }
       } else {
         partes.push('Ainda não há sincronização registrada.');
       }
@@ -263,8 +269,39 @@ const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
       acompanhar(Number(data.id));
     });
 
+    // Revisão: os números da sincronização abrem a lista; "Fotos" e "Descrição" abrem as janelas desta página
+    /** Garante o produto na lista desta página (para abrir as janelas de fotos/descrição). */
+    async function garantirProduto(cod: number) {
+      if (produtos.some((p) => p.cod_red === cod)) return true;
+      const { data } = await sb.from('produtos').select(COLUNAS).eq('cod_red', cod).maybeSingle();
+      if (!data) return false;
+      produtos = [data, ...produtos];
+      render();
+      return true;
+    }
+    syncTxt.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-revisao]');
+      if (!b) return;
+      abrirRevisao({
+        sb, execucaoId: Number(b.dataset.revisao), aba: b.dataset.revisaoAba as Aba, fotosFarmacia,
+        abrirFotos: async (cod) => { if (await garantirProduto(cod)) abrirFotos(cod); },
+        abrirDescricao: async (cod) => { if (await garantirProduto(cod)) abrirEditor(cod); },
+      });
+    });
+
     const pedidoSync = await mostrarSync();
     if (pedidoSync && ['pendente', 'sincronizando'].includes(pedidoSync.status)) acompanhar(Number(pedidoSync.id));
+
+    // Link vindo da revisão em outra aba: /admin/produtos/?cod=123&abrir=fotos|descricao
+    const params = new URLSearchParams(location.search);
+    const codParam = Number(params.get('cod'));
+    if (codParam > 0) {
+      form.q.value = String(codParam);
+      await buscar();
+      const abrir = params.get('abrir');
+      if (abrir === 'fotos' && produtos.some((p) => p.cod_red === codParam)) setTimeout(() => abrirFotos(codParam), 0);
+      if (abrir === 'descricao' && produtos.some((p) => p.cod_red === codParam)) setTimeout(() => abrirEditor(codParam), 0);
+    }
 
     // ---------- fotos
     const fdlg = document.querySelector<HTMLDialogElement>('[data-fotos]')!;
@@ -392,6 +429,7 @@ const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
       enviadas = [];
       $f('[data-f-farmacia]').hidden = true;
       msgFotos(fotos.length ? 'Fotos salvas. Aparecem no site na próxima publicação.' : 'Fotos removidas. O site volta a usar a foto da farmácia, se houver.');
+      atualizarRevisao(); // a revisão aberta mostra a foto nova
       desenharFotos();
       render();
     });
@@ -424,6 +462,7 @@ const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
       const descricao = (dlg.querySelector('textarea') as HTMLTextAreaElement).value.trim();
       if (await salvar(atual.cod_red, { descricao })) {
         edMsg.hidden = false; edMsg.className = 'msg msg--ok'; edMsg.textContent = 'Salvo. Aparece no site na próxima publicação.';
+        atualizarRevisao();
       }
     });
   </script>
