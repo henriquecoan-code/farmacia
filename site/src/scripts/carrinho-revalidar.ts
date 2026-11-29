@@ -1,5 +1,6 @@
 // Confere o carrinho com a view pública do banco (preço, estoque, tipo de venda).
 import { supabase } from '../lib/supabase';
+import { urlFoto } from '../lib/url';
 import { lerCarrinho, salvar } from './carrinho';
 
 /** Confere preço/estoque atuais no banco. Retorna true se algo mudou. */
@@ -8,7 +9,7 @@ export async function revalidar(): Promise<boolean> {
   if (!itens.length || !supabase) return false;
   const { data, error } = await supabase
     .from('produtos_publicos')
-    .select('cod_red, preco, estoque, tipo_venda, nome, slug')
+    .select('cod_red, preco, estoque, tipo_venda, nome, slug, fotos, ean')
     .in('cod_red', itens.map((i) => i.cod_red));
   if (error || !data) return false;
   const atual = new Map(data.map((d: any) => [Number(d.cod_red), d]));
@@ -25,6 +26,13 @@ export async function revalidar(): Promise<boolean> {
     if (d.estoque !== it.estoque) { it.estoque = d.estoque; mudou = true; }
     if (it.quantidade > d.estoque) { it.quantidade = d.estoque; mudou = true; }
     if (d.tipo_venda !== it.tipo_venda) { it.tipo_venda = d.tipo_venda; mudou = true; }
+    // itens antigos (sem foto guardada): foto do painel ou, sem ela, a da farmácia pelo EAN
+    if (it.foto === undefined) {
+      const ean = String(d.ean ?? '').split(',')[0].replace(/\D/g, '');
+      const f = d.fotos?.[0] ?? (ean ? `produtos/${ean}.webp` : null);
+      it.foto = f ? urlFoto(f) : null;
+      mudou = true;
+    }
   }
   if (mudou) salvar(itens);
   return mudou;

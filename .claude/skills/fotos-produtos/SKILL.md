@@ -16,7 +16,7 @@ description: Trata as fotos de produtos tiradas no celular (foto do produto + fo
    - na foto do produto: corrige a rotação do celular, remove o fundo com IA local (`@imgly/background-removal-node`, modelo `medium`), recorta, centraliza em **800×800**, fundo **#FFFFFF**, produto ocupando **82%**, nitidez leve, sem metadados, **WebP qualidade 82**;
    - salva em `site/public/produtos/<EAN>.webp` (EAN sem zeros à esquerda; foto nova substitui a antiga) e apaga as duas fotos originais;
    - o que não fecha par (foto sem código depois, código sem produto antes, erro de tratamento) vai para `fotos-entrada/revisar/`, com o motivo em `fotos-entrada/revisar/LEIA-ME.txt`. Os outros pares seguem normalmente.
-4. No build do site, `site/src/lib/catalogo.ts` (`ligarFotos`) dá a foto `<EAN>.webp` ao produto que tem esse código e ainda não tem foto cadastrada no admin.
+4. No build do site, `site/src/lib/catalogo.ts` (`ligarFotos`) dá a foto `<EAN>.webp` ao produto que tem esse código e ainda não tem foto cadastrada no admin. Mais fotos do mesmo produto (verso, lado) são adicionadas pelo painel: `/admin/produtos/` → clicar na miniatura → "Adicionar fotos".
 5. Os códigos de cada produto vêm do ERP, tabela **`cadcdbar`** (`gtin` ou `cod_barra`; um produto pode ter vários), lidos pelo `site/scripts/sync-erp.mjs` e gravados na coluna `ean` do Supabase separados por vírgula.
 
 ## Rodar manualmente
@@ -38,4 +38,4 @@ Ou dispare o workflow "Fotos de produtos" pela aba Actions do GitHub (`workflow_
 - Informe o peso original e o final (o script mostra, ex.: 3,0 MB → 37 KB).
 - Dica de foto para o usuário: produto **apoiado em pé sobre uma folha branca**, não na mão. A IA às vezes mantém dedos que encostam no produto.
 - Licença: `@imgly/background-removal-node` é AGPL. Pode ser usada como ferramenta interna (script/workflow), mas **não** deve ir para o código que roda no navegador.
-- Não troque o tamanho/formato sem pedir: o site usa uma única imagem por produto (`fotos[0]` em `ProdutoImagem.astro`).
+- Não troque o tamanho/formato sem pedir. Os cards e a busca usam só a foto principal (`fotos[0]` em `ProdutoImagem.astro`); a página do produto mostra todas.

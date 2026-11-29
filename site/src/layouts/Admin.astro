@@ -3,7 +3,7 @@
 import '../styles/global.css';
 import { u } from '../lib/url';
 
-interface Props { title: string; ativo?: 'pedidos' | 'produtos' }
+interface Props { title: string; ativo?: 'pedidos' | 'produtos' | 'configuracoes' }
 const { title, ativo } = Astro.props;
 ---
 <!doctype html>
@@ -22,6 +22,7 @@ const { title, ativo } = Astro.props;
         <nav class="adm-nav">
           <a href={u('/admin/')} aria-current={ativo === 'pedidos' ? 'page' : undefined}>Pedidos</a>
           <a href={u('/admin/produtos/')} aria-current={ativo === 'produtos' ? 'page' : undefined}>Produtos</a>
+          <a href={u('/admin/configuracoes/')} aria-current={ativo === 'configuracoes' ? 'page' : undefined}>Configurações</a>
           <a href={u('/')} target="_blank">Ver loja ↗</a>
           <button type="button" class="btn--link" data-adm-sair>Sair</button>
         </nav>

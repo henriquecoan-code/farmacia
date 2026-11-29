@@ -14,6 +14,25 @@ import { linkWhatsApp } from '../../data/loja';
       <p class="cab__data" data-data></p>
     </header>
 
+    <!-- Pagamento online (cartão ou Pix pelo Mercado Pago), enquanto o pedido aguarda pagamento -->
+    <section class="painel pagar" data-pagar hidden>
+      <h2>Pagamento</h2>
+      <p class="nota" data-pagar-nota></p>
+      <p class="msg" data-pagar-msg hidden></p>
+      <div class="pix" data-pix hidden>
+        <p><strong>Pague com Pix</strong> pelo app do seu banco: leia o QR Code ou use o código "copia e cola".</p>
+        <img data-pix-qr alt="QR Code do Pix" width="220" height="220" hidden />
+        <div class="pix__copia">
+          <input data-pix-codigo readonly aria-label="Código Pix copia e cola" />
+          <button type="button" class="btn btn--secundario" data-pix-copiar>Copiar código</button>
+        </div>
+        <p class="nota" data-pix-expira></p>
+        <p class="nota aguardando">Aguardando a confirmação do pagamento… esta página atualiza sozinha.</p>
+        <button type="button" class="btn--link" data-pagar-outro>Pagar de outro jeito</button>
+      </div>
+      <div id="mp-formulario" data-mp-formulario></div>
+    </section>
+
     <div class="grade-pedido">
       <section class="painel">
         <h2>Itens</h2>
@@ -51,12 +70,113 @@ import { linkWhatsApp } from '../../data/loja';
   <script define:vars={{ whatsBase: linkWhatsApp() }} is:inline>window.__whatsBase = whatsBase;</script>
   <script>
     import { cliente, exigirLogin, mensagemErro, brl, dataHora, esc, STATUS_PEDIDO, rotuloStatus, NOME_PAGAMENTO, NOME_ENTREGA, BASE } from '../../scripts/sessao';
+    import { pagamentoOnlineAtivo, montarFormulario, desmontarFormulario, motivoRecusa, type ResultadoPagamento } from '../../scripts/pagamento-mp';
     const sb = cliente();
     await exigirLogin();
     const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
     const params = new URLSearchParams(location.search);
     const id = params.get('id') || '';
-    if (params.get('novo')) $('[data-sucesso]').hidden = false;
+    let pedidoAtual: any = null;
+    let espera: ReturnType<typeof setInterval> | null = null;
+    let formularioMontado = false;
+
+    const ONLINE = ['pix', 'cartao_online'];
+    const aguardaOnline = (p: any) => p.status === 'aguardando_pagamento' && ONLINE.includes(p.pagamento) && p.pagamento_status !== 'approved';
+    if (params.get('novo')) {
+      $('[data-sucesso]').hidden = false;
+    }
+
+    function msgPagar(texto: string, ok = false) {
+      const m = $('[data-pagar-msg]');
+      m.hidden = !texto; m.textContent = texto; m.className = `msg ${ok ? 'msg--ok' : 'msg--erro'}`;
+    }
+
+    function mostrarPix(r: ResultadoPagamento) {
+      if (!r.pix) return;
+      $('[data-pix]').hidden = false;
+      $('[data-mp-formulario]').hidden = true;
+      const qr = $<HTMLImageElement>('[data-pix-qr]');
+      qr.hidden = !r.pix.qr_base64;
+      if (r.pix.qr_base64) qr.src = `data:image/png;base64,${r.pix.qr_base64}`;
+      $<HTMLInputElement>('[data-pix-codigo]').value = r.pix.copia_e_cola;
+      $('[data-pix-expira]').textContent = r.pix.expira_em ? `O código vale até ${dataHora(r.pix.expira_em)}.` : '';
+      esperarConfirmacao();
+    }
+
+    // Confere a cada 5 s se o pagamento foi confirmado (o webhook do Mercado Pago marca o pedido como pago)
+    function esperarConfirmacao() {
+      if (espera) return;
+      espera = setInterval(async () => {
+        const { data } = await sb.from('pedidos').select('status').eq('id', id).maybeSingle();
+        if (data && data.status !== 'aguardando_pagamento') {
+          clearInterval(espera!); espera = null;
+          await carregar();
+          msgPagar('Pagamento confirmado! Obrigado.', true);
+        }
+      }, 5000);
+    }
+
+    async function prepararPagamento(p: any) {
+      const secao = $('[data-pagar]');
+      secao.hidden = !aguardaOnline(p);
+      if (secao.hidden) { await desmontarFormulario(); formularioMontado = false; return; }
+      if (!pagamentoOnlineAtivo()) {
+        $('[data-pagar-nota]').textContent = 'O pagamento pelo site está indisponível no momento. Fale com a farmácia pelo WhatsApp para combinar o pagamento.';
+        return;
+      }
+      if (formularioMontado) return;
+      const { data: maxParcelas } = await sb.rpc('parcelas_permitidas', { p_total: p.total });
+      const n = Number(maxParcelas) || 1;
+      $('[data-pagar-nota]').textContent = `Total ${brl(p.total)}. Cartão de crédito ${n > 1 ? `em até ${n}x sem juros` : 'à vista'}, débito ou Pix. Os dados do cartão são digitados no ambiente seguro do Mercado Pago.`;
+      formularioMontado = true;
+      try {
+        await montarFormulario({
+          container: $('[data-mp-formulario]'),
+          pedidoId: p.id,
+          total: Number(p.total),
+          email: p.cliente_email,
+          maxParcelas: n,
+          aoResultado: async (r) => {
+            if (r.status === 'approved') {
+              msgPagar('Pagamento aprovado! Obrigado.', true);
+              await desmontarFormulario(); formularioMontado = false;
+              await carregar();
+            } else if (r.metodo === 'pix' && r.status === 'pending') {
+              msgPagar('');
+              await desmontarFormulario(); formularioMontado = false;
+              mostrarPix(r);
+            } else if (r.status === 'in_process' || r.status === 'pending') {
+              msgPagar('O pagamento está em análise pelo Mercado Pago. Avisaremos assim que for aprovado.', true);
+              await desmontarFormulario(); formularioMontado = false;
+              $('[data-mp-formulario]').hidden = true;
+              esperarConfirmacao();
+            } else {
+              msgPagar(motivoRecusa(r.detalhe));
+              formularioMontado = false;
+              prepararPagamento(pedidoAtual); // novo formulário para tentar de novo
+            }
+          },
+          aoErro: (e) => msgPagar(mensagemErro(e)),
+        });
+      } catch (e) {
+        formularioMontado = false;
+        msgPagar(mensagemErro(e));
+      }
+    }
+
+    $('[data-pix-copiar]').addEventListener('click', async () => {
+      const campo = $<HTMLInputElement>('[data-pix-codigo]');
+      try { await navigator.clipboard.writeText(campo.value); } catch { campo.select(); document.execCommand('copy'); }
+      $('[data-pix-copiar]').textContent = 'Copiado!';
+      setTimeout(() => { $('[data-pix-copiar]').textContent = 'Copiar código'; }, 2000);
+    });
+    $('[data-pagar-outro]').addEventListener('click', () => {
+      if (espera) { clearInterval(espera); espera = null; }
+      $('[data-pix]').hidden = true;
+      $('[data-mp-formulario]').hidden = false;
+      msgPagar('');
+      prepararPagamento(pedidoAtual);
+    });
 
     async function carregar() {
       const { data: p, error } = await sb.from('pedidos')
@@ -91,6 +211,11 @@ import { linkWhatsApp } from '../../data/loja';
       $<HTMLAnchorElement>('[data-whats]').href = `${(window as any).__whatsBase}?text=${encodeURIComponent(`Olá! Sobre o meu pedido nº ${p.numero}.`)}`;
       $('[data-cancelar]').hidden = p.status !== 'aguardando_pagamento';
       $('[data-conteudo]').hidden = false;
+      pedidoAtual = p;
+      if (params.get('novo') && aguardaOnline(p)) {
+        $('[data-sucesso]').textContent = 'Pedido criado! Falta só o pagamento: escolha cartão ou Pix abaixo.';
+      }
+      await prepararPagamento(p);
     }
 
     $('[data-cancelar]').addEventListener('click', async () => {
@@ -109,6 +234,15 @@ import { linkWhatsApp } from '../../data/loja';
 
 <style>
   .sucesso { margin: 10px 0; }
+  .pagar { margin-bottom: 12px; border-color: var(--azul); }
+  .pagar .nota { margin: 0 0 10px; color: var(--texto-2); font-size: .88rem; }
+  .pagar .msg { margin: 0 0 10px; }
+  .pix { display: grid; gap: 10px; justify-items: start; }
+  .pix p { margin: 0; }
+  .pix img { border: 1px solid var(--borda); border-radius: 10px; background: #fff; }
+  .pix__copia { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+  .pix__copia input { flex: 1; min-width: 0; height: 40px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 10px; font: inherit; font-size: .8rem; }
+  .aguardando { color: var(--ambar) !important; font-weight: 600; }
   .cab { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0 12px; }
   .cab h1 { margin: 0; }
   .cab__data { flex-basis: 100%; margin: 0; color: var(--texto-3); font-size: .85rem; }

@@ -6,12 +6,27 @@
 #   powershell -ExecutionPolicy Bypass -File .\site\scripts\run-sync-erp.ps1 -GuardarSenha # guarda a senha do ERP (uma vez)
 # -Agendado e usado pelas tarefas do Windows (ver agendar-sync.ps1): nao pergunta nada, grava log
 # e avisa o healthchecks.io (se houver C:\Keys\healthchecks.json).
+# -Automatico e usado pela tarefa "Sync automatico" (a cada 2 min): pergunta ao banco o que rodar agora
+# (botao "Sincronizar" do painel ou os horarios da aba Configuracoes); sem nada a fazer, sai na hora, sem log.
 param(
   [ValidateSet("completo", "estoque")] [string]$Modo = "completo",
   [switch]$DryRun,
   [switch]$GuardarSenha,
-  [switch]$Agendado
+  [switch]$Agendado,
+  [switch]$Automatico
 )
+$origemAuto = $null
+if ($Automatico) {
+  Set-Location (Resolve-Path (Join-Path $PSScriptRoot "..\.."))
+  $sbArq = "C:\Keys\supabase-db-url.txt"
+  if (-not (Test-Path $sbArq)) { exit 1 }
+  $env:SUPABASE_DB_URL = (Get-Content $sbArq -Raw).Trim()
+  foreach ($ca in "C:\Keys\supabase-ca.crt", "C:\Keys\prod-ca-2021.crt") { if (Test-Path $ca) { $env:SUPABASE_DB_CA = $ca; break } }
+  $decisao = (& node .\site\scripts\sync-decidir.mjs 2>$null | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0 -or -not $decisao) { exit 0 }
+  $Modo, $origemAuto = $decisao -split '\s+', 2
+  $Agendado = [switch]$true
+}
 
 # A senha do ERP fica cifrada pelo Windows (DPAPI): so este usuario, neste computador, consegue ler.
 $senhaFile = "C:\Keys\erp-senha.dpapi"
@@ -42,6 +57,11 @@ if ($Agendado) {
   $hcFile = "C:\Keys\healthchecks.json"
   if (Test-Path $hcFile) {
     try { $hcUrl = (Get-Content $hcFile -Raw | ConvertFrom-Json)."sync-$Modo" } catch { $hcUrl = $null }
+  }
+  # Sincronização pedida no painel: log próprio e sem aviso ao healthchecks (não tem horário fixo)
+  if ($origemAuto -eq "manual") {
+    $hcUrl = $null
+    $logFile = Join-Path $pastaLogs ("sync-manual-{0}.log" -f (Get-Date -Format "yyyy-MM"))
   }
 }
 # Uma falha no aviso nunca derruba o sync
@@ -109,6 +129,8 @@ if (Test-Path "C:\Keys\github-dispatch-token.txt") {
 
 $env:SYNC_MODO = $Modo
 $env:DRY_RUN = $(if ($DryRun) { "1" } else { "0" })
+# Quem pediu esta sincronização (aparece no painel)
+$env:SYNC_ORIGEM = $(if ($origemAuto) { $origemAuto } elseif ($Agendado) { "agendado" } else { "terminal" })
 
 if (-not $Agendado) {
   node .\site\scripts\sync-erp.mjs
@@ -118,10 +140,18 @@ if (-not $Agendado) {
 # ------------------------------------------------------------------ execucao agendada
 Avisar "/start" ""
 $inicio = Get-Date
-# O Node escreve em UTF-8; sem isto os acentos saem trocados no log
-try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-$saida = @(& node .\site\scripts\sync-erp.mjs 2>&1 | ForEach-Object { "$_" })
-$codigo = $LASTEXITCODE
+# O Node escreve em UTF-8. A saída vai para arquivos temporários e é lida como UTF-8: assim os acentos saem
+# certos no log também quando a tarefa roda sem janela (sem console, o PowerShell não decodifica em UTF-8).
+$tmpOut = [IO.Path]::GetTempFileName()
+$tmpErr = [IO.Path]::GetTempFileName()
+try {
+  $proc = Start-Process -FilePath "node" -ArgumentList ".\site\scripts\sync-erp.mjs" -NoNewWindow -Wait -PassThru `
+    -RedirectStandardOutput $tmpOut -RedirectStandardError $tmpErr
+  $codigo = $proc.ExitCode
+  $saida = @(Get-Content $tmpOut -Encoding UTF8) + @(Get-Content $tmpErr -Encoding UTF8) | Where-Object { $_ -ne $null }
+} finally {
+  Remove-Item $tmpOut, $tmpErr -Force -ErrorAction SilentlyContinue
+}
 $cabecalho = "=== {0:yyyy-MM-dd HH:mm:ss} modo={1} codigo={2} duracao={3:N0}s" -f $inicio, $Modo, $codigo, ((Get-Date) - $inicio).TotalSeconds
 Add-Content -Path $logFile -Value (@($cabecalho) + $saida) -Encoding UTF8
 

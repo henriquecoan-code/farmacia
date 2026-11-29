@@ -181,6 +181,129 @@ test('equipe oculta produto, corrige tipo e o destaque de prescrição não apar
   await as('authenticated', U.equipe, () => rows(`select public.admin_atualizar_produto(1, '{"publicado": true}')`));
 });
 
+test('pagamento do Mercado Pago: só a service_role grava, e só valor igual ao total marca pago (0008)', async () => {
+  const [{ r: ped }] = await as('authenticated', U.a, () => rows(
+    `select public.criar_pedido('[{"cod_red": 1, "quantidade": 2}]', 'retirada', 'cartao_online') as r`));
+  const reg = (valor, status = 'approved', pid = 'mp-1', metodo = 'cartao_online', parcelas = 3) =>
+    rows('select public.registrar_pagamento_mp($1, $2, $3, $4, $5, $6, $7) as r', [ped.id, pid, status, 'accredited', valor, metodo, parcelas]);
+
+  // cliente e equipe não chamam direto (só a Edge Function, com a service_role)
+  await rejects(as('authenticated', U.a, () => reg(ped.total)), /permission denied/);
+  await rejects(as('authenticated', U.equipe, () => reg(ped.total)), /permission denied/);
+
+  // valor diferente do total: grava o status, mas não marca pago
+  await as('service_role', null, () => reg(Number(ped.total) - 1, 'approved', 'mp-errado'));
+  let [p] = await rows('select status, pago_em, mp_payment_id from public.pedidos where id = $1', [ped.id]);
+  assert.equal(p.status, 'aguardando_pagamento');
+  assert.equal(p.pago_em, null);
+
+  // recusado e depois aprovado (2ª tentativa), com o valor certo
+  await as('service_role', null, () => reg(ped.total, 'rejected', 'mp-2'));
+  const [{ r }] = await as('service_role', null, () => reg(ped.total, 'approved', 'mp-3', 'cartao_online', 3));
+  assert.equal(r.status, 'pago');
+  [p] = await rows('select status, parcelas, pagamento_status, pago_em from public.pedidos where id = $1', [ped.id]);
+  assert.equal(p.parcelas, 3);
+  assert.ok(p.pago_em);
+
+  // webhook atrasado de um pagamento antigo não desfaz o aprovado; o mesmo aviso repetido é aceito
+  const [{ r: velho }] = await as('service_role', null, () => reg(ped.total, 'rejected', 'mp-2'));
+  assert.equal(velho.ignorado, true);
+  await as('service_role', null, () => reg(ped.total, 'approved', 'mp-3'));
+  [p] = await rows('select status, mp_payment_id from public.pedidos where id = $1', [ped.id]);
+  assert.deepEqual(p, { status: 'pago', mp_payment_id: 'mp-3' });
+
+  // pedido pago online não é cancelado pelo cliente
+  await rejects(as('authenticated', U.a, () => rows('select public.cancelar_meu_pedido($1)', [ped.id])), /nao_pode_cancelar/);
+
+  // regra de parcelas: até 6x, parcela mínima de R$ 30
+  const parc = async (v) => (await rows('select public.parcelas_permitidas($1) as n', [v]))[0].n;
+  assert.equal(await parc(25), 1);
+  assert.equal(await parc(95), 3);
+  assert.equal(await parc(1000), 6);
+});
+
+test('equipe grava várias fotos em ordem, e a lista é validada (0007)', async () => {
+  const fotos = ['produtos/7891234567895.webp', 'https://exemplo.supabase.co/storage/v1/object/public/fotos/produtos/4-1.webp', 'produtos/7891234567895-2.webp'];
+  await as('authenticated', U.equipe, () =>
+    rows('select public.admin_atualizar_produto(4, $1::jsonb)', [JSON.stringify({ fotos })]));
+  const [p] = await rows('select fotos from public.produtos where cod_red = 4');
+  assert.deepEqual(p.fotos, fotos);
+
+  const ruins = [
+    { fotos: Array.from({ length: 9 }, (_, i) => `produtos/1-${i + 1}.webp`) }, // mais de 8
+    { fotos: ['javascript:alert(1)'] },
+    { fotos: ['http://sem-https.com/a.webp'] },
+    { fotos: ['../segredo.webp'] },
+    { fotos: [1] },
+    { fotos: 'produtos/1.webp' },
+  ];
+  for (const d of ruins) {
+    await rejects(as('authenticated', U.equipe, () =>
+      rows('select public.admin_atualizar_produto(4, $1::jsonb)', [JSON.stringify(d)])), /fotos_invalidas/);
+  }
+  // lista vazia apaga as fotos (o site volta a usar a foto da farmácia pelo EAN, se houver)
+  await as('authenticated', U.equipe, () => rows(`select public.admin_atualizar_produto(4, '{"fotos": []}')`));
+  const [vazio] = await rows('select fotos from public.produtos where cod_red = 4');
+  assert.deepEqual(vazio.fotos, []);
+  // cliente continua sem permissão
+  await rejects(as('authenticated', U.a, () =>
+    rows(`select public.admin_atualizar_produto(4, '{"fotos": []}')`)), /sem_permissao/);
+});
+
+test('equipe troca, muda quantidade e tira itens do pedido; total recalculado no banco (0009)', async () => {
+  const [{ r: ped }] = await as('authenticated', U.b, () => rows(
+    `select public.criar_pedido('[{"cod_red": 1, "quantidade": 2}, {"cod_red": 2, "quantidade": 1}]', 'retirada', 'na_entrega') as r`));
+  assert.equal(Number(ped.total), 32);
+  const alt = (args, uid = U.equipe) => as('authenticated', uid, () =>
+    rows('select public.admin_alterar_item($1, $2, $3, $4, $5) as r', [ped.id, ...args]));
+
+  // cliente não altera
+  await rejects(alt([1, null, 1, null], U.b), /sem_permissao/);
+
+  // troca a losartana (2) pela vitamina C (4), que está com estoque 0 no site (conferência achou)
+  const [{ r: t }] = await alt([2, 4, 1, 'outra marca']);
+  assert.equal(t.tipo, 'troca');
+  assert.equal(Number(t.total), 42);
+  let itens = await rows('select cod_red, quantidade, preco_unit from public.pedido_itens where pedido_id = $1 order by cod_red', [ped.id]);
+  assert.deepEqual(itens.map((i) => [Number(i.cod_red), i.quantidade, Number(i.preco_unit)]), [[1, 2, 8.5], [4, 1, 25]]);
+  let [p] = await rows('select subtotal, total, tem_prescricao from public.pedidos where id = $1', [ped.id]);
+  assert.equal(Number(p.total), 42);
+  assert.equal(p.tem_prescricao, false); // a losartana (prescrição) saiu
+
+  // não troca por produto bloqueado, já presente ou inexistente
+  await db.exec('update public.produtos set liberado_manual = false where cod_red = 3');
+  await rejects(alt([4, 3, 1, null]), /produto_bloqueado/);
+  await rejects(alt([4, 1, 1, null]), /item_duplicado/);
+  await rejects(alt([4, 999, 1, null]), /produto_inexistente/);
+
+  // quantidade (mantém o preço do pedido) e remoção; o último item não sai
+  await alt([1, null, 1, null]);
+  await rejects(alt([1, null, 1, null]), /sem_alteracao/);
+  await alt([4, null, 0, null]);
+  await rejects(alt([1, null, 0, null]), /pedido_sem_itens/);
+  [p] = await rows('select subtotal, total from public.pedidos where id = $1', [ped.id]);
+  assert.equal(Number(p.total), 8.5);
+
+  // o cliente vê o registro das alterações; outro cliente não
+  const log = await as('authenticated', U.b, () => rows('select tipo, nome_de, nome_para, motivo from public.pedido_alteracoes where pedido_id = $1 order by id', [ped.id]));
+  assert.deepEqual(log.map((l) => l.tipo), ['troca', 'quantidade', 'remocao']);
+  assert.equal(log[0].motivo, 'outra marca');
+  const alheio = await as('authenticated', U.a, () => rows('select * from public.pedido_alteracoes where pedido_id = $1', [ped.id]));
+  assert.equal(alheio.length, 0);
+
+  // pagamento online aprovado: não passa do valor pago
+  const [{ r: on }] = await as('authenticated', U.b, () => rows(
+    `select public.criar_pedido('[{"cod_red": 1, "quantidade": 1}]', 'retirada', 'cartao_online') as r`));
+  await as('service_role', null, () => rows('select public.registrar_pagamento_mp($1, $2, $3, $4, $5, $6, $7)',
+    [on.id, 'mp-alt', 'approved', 'accredited', on.total, 'cartao_online', 1]));
+  await rejects(as('authenticated', U.equipe, () => rows('select public.admin_alterar_item($1, 1, 2, 1)', [on.id])), /total_acima_do_pago/);
+
+  // pedido entregue ou cancelado não muda
+  await db.exec(`update public.pedidos set status = 'cancelado' where id = '${ped.id}'`);
+  await rejects(alt([1, null, 2, null]), /pedido_nao_editavel/);
+  await db.exec(`update public.pedidos set status = 'cancelado' where id = '${on.id}'`);
+});
+
 test('LGPD: exportar e excluir conta anonimiza pedidos', async () => {
   const [{ d }] = await as('authenticated', U.a, () => rows('select public.exportar_meus_dados() as d'));
   assert.equal(d.conta.email, 'a@teste.local');
@@ -201,4 +324,68 @@ test('LGPD: exportar e excluir conta anonimiza pedidos', async () => {
     assert.equal(p.anonimizado, true);
     if (p.endereco) assert.deepEqual(Object.keys(p.endereco).sort(), ['cidade', 'uf']);
   }
+});
+
+test('botão Sincronizar: só a equipe pede, sem duplicar, e o PC pega o pedido (0010)', async () => {
+  await rejects(as('authenticated', U.a, () => rows('select public.pedir_sincronizacao()')), /sem_permissao/);
+  await rejects(as('anon', null, () => rows('select public.pedir_sincronizacao()')), /permission denied/);
+
+  const [{ r: p1 }] = await as('authenticated', U.equipe, () => rows('select public.pedir_sincronizacao() as r'));
+  const [{ r: p2 }] = await as('authenticated', U.equipe, () => rows('select public.pedir_sincronizacao() as r'));
+  assert.equal(p1.status, 'pendente');
+  assert.equal(p2.id, p1.id); // apertar de novo não cria outro pedido
+
+  // cliente não vê; equipe vê
+  assert.equal((await as('authenticated', U.a, () => rows('select * from public.sync_pedidos'))).length, 0);
+  assert.equal((await as('authenticated', U.equipe, () => rows('select * from public.sync_pedidos'))).length, 1);
+
+  // só o PC (service_role) pega o pedido; a 2ª chamada não acha mais nada
+  await rejects(as('authenticated', U.equipe, () => rows('select public.pegar_pedido_sync()')), /permission denied/);
+  const [{ id }] = await as('service_role', null, () => rows('select public.pegar_pedido_sync() as id'));
+  assert.equal(Number(id), Number(p1.id));
+  const [{ id: nada }] = await as('service_role', null, () => rows('select public.pegar_pedido_sync() as id'));
+  assert.equal(nada, null);
+
+  // enquanto sincroniza, o botão devolve o mesmo pedido
+  const [{ r: p3 }] = await as('authenticated', U.equipe, () => rows('select public.pedir_sincronizacao() as r'));
+  assert.equal(p3.id, p1.id);
+  assert.equal(p3.status, 'sincronizando');
+});
+
+test('horários do sync configuráveis e decisão do que rodar (0011)', async () => {
+  const decide = async (quando) => (await as('service_role', null, () =>
+    rows('select public.decidir_sync($1::timestamptz) as r', [quando])))[0].r;
+  const exec = (modo, inicio, origem = 'agendado') => db.exec(
+    `insert into public.sync_execucoes (modo, origem, inicio, fim, ok) values ('${modo}', '${origem}', '${inicio}', '${inicio}', true)`);
+  await db.exec('delete from public.sync_execucoes; delete from public.sync_pedidos;');
+
+  // só administrador muda; valores inválidos são recusados
+  await rejects(as('authenticated', U.a, () => rows(`select public.admin_salvar_config_sync('{"estoque_intervalo_min": 30}')`)), /sem_permissao/);
+  await rejects(as('authenticated', U.equipe, () => rows(`select public.admin_salvar_config_sync('{"estoque_inicio": "23:00", "estoque_fim": "08:00"}')`)), /config_sync_invalida/);
+  await rejects(as('authenticated', U.equipe, () => rows(`select public.admin_salvar_config_sync('{"estoque_intervalo_min": 5}')`)), /config_sync_invalida/);
+  const [{ r: cfg }] = await as('authenticated', U.equipe, () => rows(
+    `select public.admin_salvar_config_sync('{"estoque_intervalo_min": 120, "estoque_inicio": "07:30", "estoque_fim": "22:00", "completo_hora": "22:30"}') as r`));
+  assert.equal(cfg.estoque_intervalo_min, 120);
+
+  // 06:00 (Brasília = 09:00 UTC): fora da janela do estoque e antes do completo
+  assert.equal(await decide('2026-12-01T09:00:00Z'), null);
+  // 08:00: estoque nunca rodou -> estoque
+  assert.deepEqual(await decide('2026-12-01T11:00:00Z'), { modo: 'estoque', origem: 'agendado' });
+  await exec('estoque', '2026-12-01T11:00:00Z');
+  // 09:00: rodou há 1 h (intervalo de 2 h) -> nada; 10:00 -> estoque de novo
+  assert.equal(await decide('2026-12-01T12:00:00Z'), null);
+  assert.deepEqual(await decide('2026-12-01T13:00:00Z'), { modo: 'estoque', origem: 'agendado' });
+  await exec('estoque', '2026-12-01T13:00:00Z');
+  // 22:40: passou das 22:30 e o completo de hoje não rodou -> completo; depois de rodar, nada
+  assert.deepEqual(await decide('2026-12-02T01:40:00Z'), { modo: 'completo', origem: 'agendado' });
+  await exec('completo', '2026-12-02T01:40:00Z');
+  assert.equal(await decide('2026-12-02T01:50:00Z'), null);
+  // botão do painel tem prioridade a qualquer hora
+  await as('authenticated', U.equipe, () => rows('select public.pedir_sincronizacao()'));
+  assert.deepEqual(await decide('2026-12-02T04:00:00Z'), { modo: 'completo', origem: 'manual' });
+  // estoque desligado
+  await as('authenticated', U.equipe, () => rows(`select public.admin_salvar_config_sync('{"estoque_ativo": false}')`));
+  assert.equal(await decide('2026-12-02T15:00:00Z'), null);
+  // cliente não lê a configuração
+  assert.equal((await as('authenticated', U.a, () => rows('select * from public.config_sync'))).length, 0);
 });

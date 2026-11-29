@@ -1,9 +1,20 @@
 ---
 import Admin from '../../layouts/Admin.astro';
+import { fotosPorEan } from '../../lib/catalogo';
+// Fotos tiradas na farmácia (public/produtos/<EAN>.webp), para a miniatura de quem ainda não tem foto no painel
+const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
 ---
 <Admin title="Produtos" ativo="produtos">
   <div class="adm-cab">
     <h1>Produtos</h1>
+    <!-- Última sincronização com o sistema da farmácia (ERP) e botão para sincronizar agora -->
+    <div class="sync" data-sync>
+      <span class="sync__txt" data-sync-txt>Carregando a última sincronização…</span>
+      <button type="button" class="sync__btn" data-sync-btn title="Sincronizar agora com o sistema da farmácia" aria-label="Sincronizar agora com o sistema da farmácia">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/></svg>
+        <span>Sincronizar</span>
+      </button>
+    </div>
     <p class="nota">Preço, estoque e nome vêm do ERP. Aqui você ajusta o que aparece na loja. As mudanças entram no site na próxima publicação.</p>
   </div>
 
@@ -14,7 +25,7 @@ import Admin from '../../layouts/Admin.astro';
       <option value="ocultos">Ocultos</option>
       <option value="bloqueados">Bloqueados pelos filtros</option>
       <option value="destaque">Em destaque</option>
-      <option value="com_foto">Com foto</option>
+      <option value="com_foto">Com foto cadastrada no painel</option>
       <option value="sem_estoque">Sem estoque</option>
     </select>
     <button class="btn btn--primario" type="submit">Buscar</button>
@@ -22,23 +33,46 @@ import Admin from '../../layouts/Admin.astro';
 
   <div class="tabela-rolagem">
     <table class="tabela">
-      <thead><tr><th>Cód.</th><th>Produto</th><th>Preço</th><th>Estoque</th><th>Tipo</th><th>Na loja</th><th>Destaque</th><th></th></tr></thead>
-      <tbody data-linhas><tr><td colspan="8">Digite para buscar ou escolha um filtro.</td></tr></tbody>
+      <thead><tr><th>Cód.</th><th>Foto</th><th>Produto</th><th>Preço</th><th>Estoque</th><th>Tipo</th><th>Na loja</th><th>Destaque</th><th></th></tr></thead>
+      <tbody data-linhas><tr><td colspan="9">Digite para buscar ou escolha um filtro.</td></tr></tbody>
     </table>
   </div>
 
+  <!-- Fotos do produto: ver, ordenar, adicionar e remover (a 1ª é a principal) -->
+  <dialog class="editor fotos-dlg" data-fotos>
+    <div class="form">
+      <div class="dlg-cab">
+        <div><h2 data-f-titulo></h2><p class="nota" data-f-sub></p></div>
+        <button type="button" class="fechar" data-f-fechar aria-label="Fechar">×</button>
+      </div>
+      <div class="f-grande"><img data-f-grande alt="" hidden /><p class="nota" data-f-vazio>Sem foto. Adicione abaixo.</p></div>
+      <ol class="f-lista" data-f-lista aria-label="Fotos do produto, na ordem em que aparecem no site"></ol>
+      <div class="f-acoes" data-f-acoes hidden>
+        <button type="button" class="btn btn--secundario btn--peq" data-f="principal">Tornar principal</button>
+        <button type="button" class="btn btn--secundario btn--peq" data-f="esq" aria-label="Mover para a esquerda">◀ Mover</button>
+        <button type="button" class="btn btn--secundario btn--peq" data-f="dir" aria-label="Mover para a direita">Mover ▶</button>
+        <button type="button" class="btn btn--secundario btn--peq perigo" data-f="remover">Remover</button>
+      </div>
+      <label class="btn btn--secundario f-add" data-f-add>
+        + Adicionar fotos
+        <input type="file" accept="image/*" multiple data-f-arquivos hidden />
+      </label>
+      <p class="nota">Até 8 fotos. JPG, PNG ou WebP; cada uma é reduzida para 800 px. A 1ª é a principal (aparece na loja e na busca); as outras aparecem na página do produto.</p>
+      <p class="nota" data-f-farmacia hidden>A foto atual é a tirada na farmácia (pelo código de barras). Se você adicionar fotos e salvar, ela entra na lista como principal; depois dá para reordená-la ou removê-la.</p>
+      <p class="msg" data-f-msg hidden></p>
+      <div class="ed-acoes">
+        <button type="button" class="btn btn--primario" data-f-salvar>Salvar fotos</button>
+        <button type="button" class="btn btn--secundario" data-f-fechar>Fechar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Descrição -->
   <dialog class="editor" data-editor>
     <form method="dialog" class="form" data-form-editor>
       <h2 data-ed-titulo></h2>
       <p class="nota" data-ed-sub></p>
-      <div class="ed-foto">
-        <img data-ed-img alt="" hidden />
-        <div class="form">
-          <label class="campo"><span>Foto do produto <small>(JPG/PNG/WebP; é reduzida para 800 px)</small></span><input type="file" accept="image/*" data-ed-arquivo /></label>
-          <button type="button" class="btn--link" data-ed-tirar-foto hidden>Remover foto</button>
-        </div>
-      </div>
-      <label class="campo"><span>Descrição</span><textarea name="descricao" maxlength="5000" rows="5" placeholder="Para que serve, modo de uso, apresentação…"></textarea></label>
+      <label class="campo"><span>Descrição</span><textarea name="descricao" maxlength="5000" rows="6" placeholder="Para que serve, modo de uso, apresentação…"></textarea></label>
       <p class="msg" data-ed-msg hidden></p>
       <div class="ed-acoes">
         <button type="button" class="btn btn--primario" data-ed-salvar>Salvar</button>
@@ -47,23 +81,34 @@ import Admin from '../../layouts/Admin.astro';
     </form>
   </dialog>
 
+  <script id="fotos-farmacia" type="application/json" set:html={fotosFarmacia}></script>
+
   <script>
     import { exigirEquipe } from '../../scripts/admin';
     import { cliente, brl, esc, mensagemErro } from '../../scripts/sessao';
+    import { urlFoto } from '../../lib/url';
 
     await exigirEquipe();
     const sb = cliente();
     const form = document.querySelector<HTMLFormElement>('[data-busca]')!;
     const linhas = document.querySelector<HTMLElement>('[data-linhas]')!;
+    const fotosFarmacia: Record<string, string> = JSON.parse(document.getElementById('fotos-farmacia')!.textContent || '{}');
+    const MAX_FOTOS = 8;
     let produtos: any[] = [];
 
     const COLUNAS = 'cod_red, slug, nome, laboratorio, ean, categoria, preco, estoque, tipo_venda, tipo_venda_manual, pendente, motivos_bloqueio, publicado, liberado_manual, destaque, descricao, fotos';
+
+    /** Foto tirada na farmácia para algum dos EANs do produto ("produtos/<EAN>.webp"), se houver. */
+    const fotoDaFarmacia = (p: any): string | null =>
+      String(p.ean ?? '').split(',').map((e) => e.replace(/\D/g, '').replace(/^0+/, '')).map((e) => fotosFarmacia[e]).find(Boolean) ?? null;
+    /** Fotos como o site vai mostrar: as do painel ou, sem nenhuma, a da farmácia. */
+    const fotosNoSite = (p: any): string[] => (p.fotos?.length ? p.fotos : [fotoDaFarmacia(p)].filter(Boolean)) as string[];
 
     async function buscar() {
       const d = new FormData(form);
       const q = String(d.get('q') || '').trim();
       const filtro = String(d.get('filtro') || '');
-      if (!q && !filtro) { linhas.innerHTML = '<tr><td colspan="8">Digite para buscar ou escolha um filtro.</td></tr>'; return; }
+      if (!q && !filtro) { linhas.innerHTML = '<tr><td colspan="9">Digite para buscar ou escolha um filtro.</td></tr>'; return; }
       let consulta = sb.from('produtos').select(COLUNAS).order('nome').limit(100);
       if (q) {
         if (/^\d+$/.test(q)) consulta = q.length >= 8 ? consulta.ilike('ean', `%${q}%`) : consulta.eq('cod_red', Number(q));
@@ -74,21 +119,30 @@ import Admin from '../../layouts/Admin.astro';
       if (filtro === 'destaque') consulta = consulta.eq('destaque', true);
       if (filtro === 'com_foto') consulta = consulta.neq('fotos', '{}');
       if (filtro === 'sem_estoque') consulta = consulta.lte('estoque', 0);
-      linhas.innerHTML = '<tr><td colspan="8">Buscando…</td></tr>';
+      linhas.innerHTML = '<tr><td colspan="9">Buscando…</td></tr>';
       const { data, error } = await consulta;
-      if (error) { linhas.innerHTML = `<tr><td colspan="8">${esc(mensagemErro(error))}</td></tr>`; return; }
+      if (error) { linhas.innerHTML = `<tr><td colspan="9">${esc(mensagemErro(error))}</td></tr>`; return; }
       produtos = data ?? [];
       render();
     }
 
+    function miniatura(p: any) {
+      const fotos = fotosNoSite(p);
+      if (!fotos.length) return `<button type="button" class="mini mini--vazia" data-acao="fotos" aria-label="Adicionar foto de ${esc(p.nome)}">+ foto</button>`;
+      return `<button type="button" class="mini" data-acao="fotos" aria-label="Ver e editar as fotos de ${esc(p.nome)}">
+        <img src="${esc(urlFoto(fotos[0]))}" alt="" loading="lazy" width="56" height="56" />
+        ${fotos.length > 1 ? `<span class="mini__n">${fotos.length}</span>` : ''}</button>`;
+    }
+
     function render() {
-      if (!produtos.length) { linhas.innerHTML = '<tr><td colspan="8">Nada encontrado.</td></tr>'; return; }
+      if (!produtos.length) { linhas.innerHTML = '<tr><td colspan="9">Nada encontrado.</td></tr>'; return; }
       linhas.innerHTML = produtos.map((p) => {
         const tipo = p.tipo_venda_manual ?? '';
         const bloqueado = p.pendente && !p.liberado_manual;
         return `<tr data-cod="${p.cod_red}">
           <td>${p.cod_red}</td>
-          <td><strong>${esc(p.nome)}</strong><br><small>${esc(p.laboratorio ?? '')}${p.fotos?.length ? ' · 📷 foto' : ''}</small>
+          <td>${miniatura(p)}</td>
+          <td><strong>${esc(p.nome)}</strong><br><small>${esc(p.laboratorio ?? '')}</small>
             ${bloqueado ? `<br><small class="bloq">Bloqueado: ${esc((p.motivos_bloqueio ?? []).join(', '))} · <button type="button" class="btn--link" data-acao="liberar">liberar</button></small>` : ''}</td>
           <td>${brl(p.preco)}</td>
           <td>${p.estoque}</td>
@@ -99,7 +153,7 @@ import Admin from '../../layouts/Admin.astro';
           </select></td>
           <td><label class="interruptor"><input type="checkbox" data-acao="publicado" ${p.publicado ? 'checked' : ''}><span>${p.publicado ? 'Visível' : 'Oculto'}</span></label></td>
           <td><input type="checkbox" data-acao="destaque" ${p.destaque ? 'checked' : ''} aria-label="Destaque"></td>
-          <td><button type="button" class="btn btn--secundario btn--peq" data-acao="editar">Foto / descrição</button></td>
+          <td><button type="button" class="btn btn--secundario btn--peq" data-acao="editar">Descrição</button></td>
         </tr>`;
       }).join('');
     }
@@ -125,36 +179,165 @@ import Admin from '../../layouts/Admin.astro';
       const cod = Number(b.closest<HTMLElement>('tr')?.dataset.cod);
       if (b.dataset.acao === 'liberar' && confirm('Liberar este produto na loja mesmo com o bloqueio?')) { await salvar(cod, { liberado_manual: true }); render(); }
       if (b.dataset.acao === 'editar') abrirEditor(cod);
+      if (b.dataset.acao === 'fotos') abrirFotos(cod);
     });
     form.addEventListener('submit', (ev) => { ev.preventDefault(); buscar(); });
     form.querySelector('select')!.addEventListener('change', buscar);
 
-    // ---------- editor de foto e descrição
-    const dlg = document.querySelector<HTMLDialogElement>('[data-editor]')!;
-    const img = dlg.querySelector<HTMLImageElement>('[data-ed-img]')!;
-    const arquivo = dlg.querySelector<HTMLInputElement>('[data-ed-arquivo]')!;
-    const tirarFoto = dlg.querySelector<HTMLButtonElement>('[data-ed-tirar-foto]')!;
-    const edMsg = dlg.querySelector<HTMLElement>('[data-ed-msg]')!;
-    let atual: any = null;
-    let fotos: string[] = [];
+    // ---------- última sincronização com o ERP e botão "Sincronizar"
+    // O sync roda no PC da farmácia: o botão grava um pedido, e a tarefa "Sync sob demanda" do PC
+    // (tarefa "Sync automatico", a cada 2 min) roda o sync completo. Ver migrations 0010/0011 e scripts/run-sync-erp.ps1 -Automatico.
+    const syncTxt = document.querySelector<HTMLElement>('[data-sync-txt]')!;
+    const syncBtn = document.querySelector<HTMLButtonElement>('[data-sync-btn]')!;
+    const syncBox = document.querySelector<HTMLElement>('[data-sync]')!;
+    let esperaSync: ReturnType<typeof setInterval> | null = null;
 
-    function abrirEditor(cod: number) {
-      atual = produtos.find((p) => p.cod_red === cod);
-      if (!atual) return;
-      fotos = [...(atual.fotos ?? [])];
-      dlg.querySelector('[data-ed-titulo]')!.textContent = atual.nome;
-      dlg.querySelector('[data-ed-sub]')!.textContent = `Cód. ${atual.cod_red}${atual.ean ? ` · EAN ${atual.ean}` : ''}`;
-      (dlg.querySelector('textarea') as HTMLTextAreaElement).value = atual.descricao ?? '';
-      arquivo.value = '';
-      edMsg.hidden = true;
-      mostrarFoto();
-      dlg.showModal();
+    const quando = (iso: string) => {
+      const d = new Date(iso);
+      const hoje = new Date();
+      const ontem = new Date(hoje.getTime() - 86_400_000);
+      const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      if (d.toDateString() === hoje.toDateString()) return `hoje às ${hora}`;
+      if (d.toDateString() === ontem.toDateString()) return `ontem às ${hora}`;
+      return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${hora}`;
+    };
+
+    async function mostrarSync() {
+      const [{ data: ultima, error }, { data: pedido }, { data: cfg }] = await Promise.all([
+        sb.from('sync_execucoes').select('*').not('fim', 'is', null).order('inicio', { ascending: false }).limit(1).maybeSingle(),
+        sb.from('sync_pedidos').select('*').order('id', { ascending: false }).limit(1).maybeSingle(),
+        sb.from('config_sync').select('*').maybeSingle(),
+      ]);
+      if (error) { syncTxt.textContent = 'Última sincronização: indisponível (aplique as migrations 0010 e 0011).'; syncBtn.disabled = true; return null; }
+      const partes: string[] = [];
+      if (ultima) {
+        const tipo = ultima.modo === 'completo' ? 'completa' : 'do estoque';
+        const qtd = ultima.ok
+          ? [ultima.novos && `${ultima.novos} novo(s)`, ultima.alterados && `${ultima.alterados} alterado(s)`, ultima.zerados && `${ultima.zerados} sem estoque`].filter(Boolean).join(', ') || 'nada mudou'
+          : 'com erro';
+        partes.push(`Última sincronização ${tipo}: <strong>${quando(ultima.fim)}</strong> (${qtd})`);
+      } else {
+        partes.push('Ainda não há sincronização registrada.');
+      }
+      // PC da farmácia parado? Compara com os horários da aba Configurações: dentro da janela do estoque,
+      // espera no máximo 2 intervalos (+30 min); fora dela, 26 h (a completa roda 1x por dia).
+      const idade = ultima ? Date.now() - new Date(ultima.fim).getTime() : Infinity;
+      const agora = new Date().toTimeString().slice(0, 5);
+      const naJanela = !!cfg?.estoque_ativo && agora >= String(cfg.estoque_inicio).slice(0, 5) && agora <= String(cfg.estoque_fim).slice(0, 5);
+      const limite = naJanela ? (cfg.estoque_intervalo_min * 2 + 30) * 60_000 : 26 * 3_600_000;
+      const atrasado = idade > limite;
+      syncBox.classList.toggle('sync--atrasado', atrasado);
+      if (atrasado) partes.push('<span class="sync__alerta">confira se o computador da farmácia está ligado</span>');
+      const andamento = pedido && ['pendente', 'sincronizando'].includes(pedido.status);
+      if (andamento) partes.push(pedido.status === 'pendente'
+        ? '<span class="sync__and">aguardando o computador da farmácia (até 2 min)…</span>'
+        : '<span class="sync__and">sincronizando…</span>');
+      syncTxt.innerHTML = partes.join(' · ');
+      syncBtn.disabled = !!andamento;
+      syncBox.classList.toggle('sync--rodando', !!andamento);
+      return pedido;
     }
-    function mostrarFoto() {
-      img.hidden = !fotos[0];
-      if (fotos[0]) img.src = fotos[0];
-      tirarFoto.hidden = !fotos[0];
+
+    function acompanhar(idPedido: number) {
+      if (esperaSync) clearInterval(esperaSync);
+      const limite = Date.now() + 25 * 60_000;
+      esperaSync = setInterval(async () => {
+        const pedido = await mostrarSync();
+        if (!pedido || pedido.id !== idPedido || !['pendente', 'sincronizando'].includes(pedido.status) || Date.now() > limite) {
+          clearInterval(esperaSync!); esperaSync = null;
+          if (pedido?.id === idPedido && pedido.status === 'concluido') {
+            syncTxt.insertAdjacentHTML('beforeend', ' · <span class="sync__ok">pronto! Se algo mudou, o site é republicado em alguns minutos.</span>');
+            if (form.q.value || (form.elements.namedItem('filtro') as HTMLSelectElement).value) buscar();
+          } else if (pedido?.id === idPedido && pedido.status === 'erro') {
+            syncTxt.insertAdjacentHTML('beforeend', ' · <span class="sync__alerta">a sincronização falhou (veja o log no computador da farmácia)</span>');
+          }
+        }
+      }, 5000);
     }
+
+    syncBtn.addEventListener('click', async () => {
+      syncBtn.disabled = true;
+      const { data, error } = await sb.rpc('pedir_sincronizacao');
+      if (error) { syncBtn.disabled = false; alert(mensagemErro(error)); return; }
+      await mostrarSync();
+      acompanhar(Number(data.id));
+    });
+
+    const pedidoSync = await mostrarSync();
+    if (pedidoSync && ['pendente', 'sincronizando'].includes(pedidoSync.status)) acompanhar(Number(pedidoSync.id));
+
+    // ---------- fotos
+    const fdlg = document.querySelector<HTMLDialogElement>('[data-fotos]')!;
+    const $f = <T extends HTMLElement = HTMLElement>(s: string) => fdlg.querySelector<T>(s)!;
+    const grande = $f<HTMLImageElement>('[data-f-grande]');
+    const lista = $f('[data-f-lista]');
+    const arquivos = $f<HTMLInputElement>('[data-f-arquivos]');
+    const fMsg = $f('[data-f-msg]');
+    let fp: any = null;            // produto aberto
+    let fotos: string[] = [];      // lista em edição ("produtos/…" ou URL do Storage)
+    let salvas: string[] = [];     // lista gravada no banco
+    let inicial: string[] = [];    // lista mostrada ao abrir (ou após salvar): base para saber se mudou
+    let enviadas: string[] = [];   // enviadas ao Storage nesta janela (apagadas se não forem salvas)
+    let sel = 0;
+
+    const mudou = () => JSON.stringify(fotos) !== JSON.stringify(inicial);
+    const msgFotos = (t: string, ok = true) => { fMsg.hidden = !t; fMsg.textContent = t; fMsg.className = `msg ${ok ? 'msg--ok' : 'msg--erro'}`; };
+    /** Caminho no bucket "fotos" de uma URL do Storage deste projeto (null para fotos da farmácia). */
+    const caminhoStorage = (f: string) => { const m = /\/storage\/v1\/object\/public\/fotos\/(.+)$/.exec(f); return m ? decodeURIComponent(m[1]) : null; };
+    async function apagarDoStorage(lista: string[]) {
+      const caminhos = lista.map(caminhoStorage).filter(Boolean) as string[];
+      if (caminhos.length) await sb.storage.from('fotos').remove(caminhos).catch(() => {});
+    }
+
+    function abrirFotos(cod: number) {
+      fp = produtos.find((p) => p.cod_red === cod);
+      if (!fp) return;
+      salvas = [...(fp.fotos ?? [])];
+      fotos = fotosNoSite(fp);
+      inicial = [...fotos];
+      enviadas = [];
+      sel = 0;
+      $f('[data-f-titulo]').textContent = fp.nome;
+      $f('[data-f-sub]').textContent = `Cód. ${fp.cod_red}${fp.ean ? ` · EAN ${fp.ean}` : ''}`;
+      $f('[data-f-farmacia]').hidden = !(!salvas.length && fotos.length);
+      msgFotos('');
+      desenharFotos();
+      fdlg.showModal();
+    }
+
+    function desenharFotos() {
+      sel = Math.min(sel, Math.max(0, fotos.length - 1));
+      grande.hidden = !fotos.length;
+      $f('[data-f-vazio]').hidden = fotos.length > 0;
+      if (fotos.length) { grande.src = urlFoto(fotos[sel]); grande.alt = `Foto ${sel + 1} de ${fp?.nome ?? ''}`; }
+      lista.innerHTML = fotos.map((f, i) => `<li><button type="button" class="f-mini${i === sel ? ' f-mini--sel' : ''}" data-i="${i}"
+          aria-label="Foto ${i + 1}${i === 0 ? ' (principal)' : ''}" aria-pressed="${i === sel}">
+          <img src="${esc(urlFoto(f))}" alt="" width="64" height="64" />${i === 0 ? '<span>Principal</span>' : ''}</button></li>`).join('');
+      $f('[data-f-acoes]').hidden = !fotos.length;
+      $f<HTMLButtonElement>('[data-f="principal"]').disabled = sel === 0;
+      $f<HTMLButtonElement>('[data-f="esq"]').disabled = sel === 0;
+      $f<HTMLButtonElement>('[data-f="dir"]').disabled = sel >= fotos.length - 1;
+      $f('[data-f-add]').classList.toggle('desligado', fotos.length >= MAX_FOTOS);
+      arquivos.disabled = fotos.length >= MAX_FOTOS;
+      $f<HTMLButtonElement>('[data-f-salvar]').disabled = !mudou();
+    }
+
+    lista.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-i]');
+      if (b) { sel = Number(b.dataset.i); desenharFotos(); }
+    });
+    $f('[data-f-acoes]').addEventListener('click', (ev) => {
+      const acao = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-f]')?.dataset.f;
+      if (!acao || !fotos.length) return;
+      const troca = (a: number, b: number) => { [fotos[a], fotos[b]] = [fotos[b], fotos[a]]; };
+      if (acao === 'principal') { fotos.unshift(...fotos.splice(sel, 1)); sel = 0; }
+      if (acao === 'esq' && sel > 0) { troca(sel, sel - 1); sel -= 1; }
+      if (acao === 'dir' && sel < fotos.length - 1) { troca(sel, sel + 1); sel += 1; }
+      if (acao === 'remover' && confirm('Remover esta foto do produto?')) fotos.splice(sel, 1);
+      msgFotos(mudou() ? 'Alterações ainda não salvas.' : '');
+      desenharFotos();
+    });
+
     /** Reduz para no máximo 800 px e converte para WebP no próprio navegador. */
     async function paraWebp(f: File): Promise<Blob> {
       const bmp = await createImageBitmap(f);
@@ -163,31 +346,84 @@ import Admin from '../../layouts/Admin.astro';
       const ctx = c.getContext('2d')!;
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(bmp, 0, 0, c.width, c.height);
-      return new Promise((ok, erro) => c.toBlob((b) => (b ? ok(b) : erro(new Error('conversão'))), 'image/webp', 0.85));
+      return new Promise((ok, erro) => c.toBlob((b) => (b ? ok(b) : erro(new Error('Não consegui converter a imagem.'))), 'image/webp', 0.85));
     }
-    arquivo.addEventListener('change', async () => {
-      const f = arquivo.files?.[0];
-      if (!f || !atual) return;
-      edMsg.hidden = false; edMsg.className = 'msg msg--ok'; edMsg.textContent = 'Enviando foto…';
-      try {
-        const blob = await paraWebp(f);
-        const caminho = `produtos/${atual.cod_red}-${Date.now()}.webp`;
-        const { error } = await sb.storage.from('fotos').upload(caminho, blob, { contentType: 'image/webp', upsert: false });
-        if (error) throw error;
-        fotos = [sb.storage.from('fotos').getPublicUrl(caminho).data.publicUrl];
-        mostrarFoto();
-        edMsg.textContent = 'Foto enviada. Clique em Salvar.';
-      } catch (e) {
-        edMsg.className = 'msg msg--erro'; edMsg.textContent = mensagemErro(e);
+
+    arquivos.addEventListener('change', async () => {
+      const escolhidos = [...(arquivos.files ?? [])];
+      arquivos.value = '';
+      if (!escolhidos.length || !fp) return;
+      const cabem = MAX_FOTOS - fotos.length;
+      if (escolhidos.length > cabem) msgFotos(`Só cabem mais ${cabem} foto(s); as demais foram ignoradas.`, false);
+      const salvar = $f<HTMLButtonElement>('[data-f-salvar]');
+      salvar.disabled = true;
+      let n = 0;
+      for (const f of escolhidos.slice(0, cabem)) {
+        msgFotos(`Enviando foto ${++n} de ${Math.min(escolhidos.length, cabem)}…`);
+        try {
+          const blob = await paraWebp(f);
+          const caminho = `produtos/${fp.cod_red}-${Date.now()}-${n}.webp`;
+          const { error } = await sb.storage.from('fotos').upload(caminho, blob, { contentType: 'image/webp', upsert: false });
+          if (error) throw error;
+          const url = sb.storage.from('fotos').getPublicUrl(caminho).data.publicUrl;
+          fotos.push(url);
+          enviadas.push(url);
+          sel = fotos.length - 1;
+          desenharFotos();
+        } catch (e) {
+          msgFotos(`${f.name}: ${mensagemErro(e)}`, false);
+          desenharFotos();
+          return;
+        }
       }
+      msgFotos('Foto(s) enviada(s). Clique em "Salvar fotos" para valer no site.');
     });
-    tirarFoto.addEventListener('click', () => { fotos = []; mostrarFoto(); });
+
+    $f('[data-f-salvar]').addEventListener('click', async () => {
+      if (!fp) return;
+      const b = $f<HTMLButtonElement>('[data-f-salvar]');
+      b.disabled = true;
+      const antes = salvas;
+      if (!(await salvar(fp.cod_red, { fotos }))) { b.disabled = false; return; }
+      // apaga do Storage o que saiu da lista (fotos da farmácia ficam no site, não são apagadas)
+      await apagarDoStorage([...antes, ...enviadas].filter((f) => !fotos.includes(f)));
+      salvas = [...fotos];
+      inicial = [...fotos];
+      enviadas = [];
+      $f('[data-f-farmacia]').hidden = true;
+      msgFotos(fotos.length ? 'Fotos salvas. Aparecem no site na próxima publicação.' : 'Fotos removidas. O site volta a usar a foto da farmácia, se houver.');
+      desenharFotos();
+      render();
+    });
+
+    async function fecharFotos() {
+      if (mudou() && !confirm('Fechar sem salvar as alterações das fotos?')) return;
+      await apagarDoStorage(enviadas.filter((f) => !salvas.includes(f))); // enviadas e não salvas
+      enviadas = [];
+      fdlg.close();
+    }
+    fdlg.querySelectorAll('[data-f-fechar]').forEach((b) => b.addEventListener('click', fecharFotos));
+    fdlg.addEventListener('cancel', (ev) => { ev.preventDefault(); fecharFotos(); });
+
+    // ---------- descrição
+    const dlg = document.querySelector<HTMLDialogElement>('[data-editor]')!;
+    const edMsg = dlg.querySelector<HTMLElement>('[data-ed-msg]')!;
+    let atual: any = null;
+
+    function abrirEditor(cod: number) {
+      atual = produtos.find((p) => p.cod_red === cod);
+      if (!atual) return;
+      dlg.querySelector('[data-ed-titulo]')!.textContent = atual.nome;
+      dlg.querySelector('[data-ed-sub]')!.textContent = `Cód. ${atual.cod_red}${atual.ean ? ` · EAN ${atual.ean}` : ''}`;
+      (dlg.querySelector('textarea') as HTMLTextAreaElement).value = atual.descricao ?? '';
+      edMsg.hidden = true;
+      dlg.showModal();
+    }
     dlg.querySelector('[data-ed-salvar]')!.addEventListener('click', async () => {
       if (!atual) return;
       const descricao = (dlg.querySelector('textarea') as HTMLTextAreaElement).value.trim();
-      if (await salvar(atual.cod_red, { descricao, fotos })) {
+      if (await salvar(atual.cod_red, { descricao })) {
         edMsg.hidden = false; edMsg.className = 'msg msg--ok'; edMsg.textContent = 'Salvo. Aparece no site na próxima publicação.';
-        render();
       }
     });
   </script>
@@ -196,6 +432,18 @@ import Admin from '../../layouts/Admin.astro';
 <style>
   .adm-cab { align-items: flex-start; flex-direction: column; gap: 2px; }
   .nota { color: var(--texto-3); font-size: .85rem; margin: 0; }
+  .sync { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 4px; font-size: .88rem; color: var(--texto-2); }
+  .sync__txt { min-width: 0; }
+  :global(.sync__alerta) { color: var(--vermelho); font-weight: 600; }
+  :global(.sync__and) { color: var(--ambar); font-weight: 600; }
+  :global(.sync__ok) { color: var(--verde); font-weight: 600; }
+  .sync__btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid #bfdbfe; border-radius: 999px;
+    background: var(--azul-claro); color: var(--azul); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+  .sync__btn:hover:not(:disabled) { background: var(--azul); color: #fff; border-color: var(--azul); }
+  .sync__btn:disabled { opacity: .6; cursor: progress; }
+  .sync--rodando .sync__btn svg { animation: girar 1.2s linear infinite; }
+  @keyframes girar { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .sync--rodando .sync__btn svg { animation: none; } }
   .busca-adm { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
   .busca-adm input { flex: 1; min-width: 220px; height: 40px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 12px; font: inherit; font-size: 16px; }
   .busca-adm select { height: 40px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 10px; font: inherit; background: #fff; }
@@ -203,10 +451,32 @@ import Admin from '../../layouts/Admin.astro';
   :global(.tabela .bloq) { color: var(--vermelho); }
   :global(.interruptor) { display: flex; align-items: center; gap: 6px; font-size: .8rem; white-space: nowrap; }
   :global(.btn--peq) { min-height: 32px; padding: 0 10px; font-size: .8rem; white-space: nowrap; }
+
+  /* miniatura na tabela */
+  :global(.mini) { position: relative; width: 56px; height: 56px; padding: 0; border: 1px solid var(--borda); border-radius: 8px; background: #fff; cursor: pointer; display: grid; place-items: center; overflow: hidden; }
+  :global(.mini img) { width: 100%; height: 100%; object-fit: contain; }
+  :global(.mini:hover), :global(.mini:focus-visible) { border-color: var(--azul); outline: 2px solid var(--azul-claro); }
+  :global(.mini--vazia) { border-style: dashed; color: var(--texto-3); font: inherit; font-size: .72rem; }
+  :global(.mini__n) { position: absolute; right: 2px; bottom: 2px; background: var(--azul); color: #fff; font-size: .65rem; font-weight: 700; border-radius: 999px; padding: 0 5px; line-height: 16px; }
+
   .editor { border: 0; border-radius: 14px; padding: 18px; width: min(560px, calc(100vw - 32px)); box-shadow: 0 20px 50px rgb(0 0 0 / .25); }
   .editor::backdrop { background: rgb(15 23 42 / .5); }
   .editor h2 { font-size: 1.05rem; margin: 0; }
-  .ed-foto { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; }
-  .ed-foto img { width: 120px; height: 120px; object-fit: contain; border: 1px solid var(--borda); border-radius: 10px; background: #fff; }
   .ed-acoes { display: flex; gap: 8px; }
+
+  /* janela de fotos */
+  .fotos-dlg { width: min(640px, calc(100vw - 32px)); }
+  .dlg-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .fechar { border: 0; background: none; font-size: 1.6rem; line-height: 1; cursor: pointer; color: var(--texto-3); padding: 0 4px; }
+  .f-grande { display: grid; place-items: center; height: min(360px, 50vh); overflow: hidden; background: #fff; border: 1px solid var(--borda); border-radius: 12px; }
+  .f-grande img { max-width: 100%; max-height: min(340px, 48vh); width: auto; height: auto; object-fit: contain; }
+  .f-lista { display: flex; gap: 8px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+  :global(.f-mini) { position: relative; width: 68px; height: 68px; padding: 2px; border: 2px solid var(--borda); border-radius: 10px; background: #fff; cursor: pointer; }
+  :global(.f-mini img) { width: 100%; height: 100%; object-fit: contain; }
+  :global(.f-mini--sel) { border-color: var(--azul); }
+  :global(.f-mini span) { position: absolute; left: 2px; right: 2px; bottom: 2px; background: rgb(30 64 175 / .9); color: #fff; font-size: .6rem; font-weight: 700; border-radius: 0 0 7px 7px; }
+  .f-acoes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .f-acoes .perigo { color: var(--vermelho); }
+  .f-add { justify-self: start; cursor: pointer; }
+  .f-add.desligado { opacity: .5; pointer-events: none; }
 </style>

@@ -29,7 +29,7 @@ function imagem(p: ProdutoBusca) {
 export function cardHtml(p: ProdutoBusca, base: string) {
   const desconto = p.preco_maximo > p.preco + 0.004;
   const pct = Math.round((1 - p.preco / p.preco_maximo) * 100);
-  const carrinho = { cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, estoque: p.estoque, tipo_venda: p.tipo_venda };
+  const carrinho = { cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, estoque: p.estoque, tipo_venda: p.tipo_venda, foto: p.foto };
   return `<article class="card">
   <a class="card__link" href="${base}/produto/${esc(p.slug)}/">
     ${imagem(p)}

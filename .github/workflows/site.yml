@@ -66,6 +66,9 @@ jobs:
           # Endereço e chave pública do Supabase (a mesma que vai no navegador; não é segredo)
           PUBLIC_SUPABASE_URL: https://ytcqzpasqydnbhxmrkrc.supabase.co
           PUBLIC_SUPABASE_ANON_KEY: sb_publishable_ioyB0TpE0wC5K6pILX8g0w_qd9c6arD
+          # Chave PÚBLICA do Mercado Pago (Settings -> Secrets and variables -> Actions -> aba Variables).
+          # Vazia: o checkout mostra cartão e Pix como "Em breve".
+          PUBLIC_MP_PUBLIC_KEY: ${{ vars.MP_PUBLIC_KEY }}
         run: npm run build
 
       - name: Conferir o que foi gerado

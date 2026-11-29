@@ -2,6 +2,11 @@
 import Admin from '../../layouts/Admin.astro';
 import { u } from '../../lib/url';
 import { loja } from '../../data/loja';
+import { fotosPorEan } from '../../lib/catalogo';
+// Fotos tiradas na farmácia (public/produtos/<EAN>.webp), para a miniatura dos itens
+const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
+// Ícone de troca (duas setas opostas), usado no botão de cada item e na janela de alteração
+const ICONE_TROCA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h11.5a4.5 4.5 0 0 1 4.5 4.5"/><path d="m16 21 4-4-4-4"/><path d="M20 17H8.5A4.5 4.5 0 0 1 4 12.5"/></svg>';
 ---
 <Admin title="Pedido" ativo="pedidos">
   <p class="nao-imprimir voltar"><a href={u('/admin/')}>← Pedidos</a></p>
@@ -16,14 +21,26 @@ import { loja } from '../../data/loja';
       <section class="painel">
         <h2>Itens para separar</h2>
         <table class="tabela itens">
-          <thead><tr><th>Cód.</th><th>Produto</th><th>Qtd</th><th>Unit.</th><th>Total</th></tr></thead>
+          <thead><tr><th class="col-foto"><span class="sr">Foto</span></th><th>Cód.</th><th>Produto</th><th>Qtd</th><th>Unit.</th><th>Total</th></tr></thead>
           <tbody data-itens></tbody>
         </table>
+        <p class="nota nao-imprimir dica-troca" data-dica-troca hidden>
+          <span class="troca-ico troca-ico--mini" set:html={ICONE_TROCA}></span>
+          Na conferência, use <strong>Alterar</strong> para trocar a marca, ajustar a quantidade ou tirar um item.
+        </p>
         <dl class="totais">
           <dt>Subtotal</dt><dd data-subtotal></dd>
           <dt>Frete</dt><dd data-frete></dd>
           <dt class="total">Total</dt><dd class="total" data-total></dd>
         </dl>
+      </section>
+
+      <section class="painel alteracoes" data-alteracoes hidden>
+        <div class="alt-cab">
+          <h2><span class="troca-ico troca-ico--mini" set:html={ICONE_TROCA}></span> Alterações na conferência</h2>
+          <button type="button" class="btn btn--whats btn--peq nao-imprimir" data-avisar-todas>Avisar o cliente</button>
+        </div>
+        <ol class="alt-lista" data-alt-lista></ol>
       </section>
 
       <div class="lado">
@@ -56,25 +73,141 @@ import { loja } from '../../data/loja';
         </section>
       </div>
     </div>
-    <p class="rodape-impressao">{loja.nomeFantasia} · {loja.telefone}</p>
+    <!-- Alterar um item: trocar por outro produto, mudar a quantidade ou tirar -->
+    <dialog class="dlg" data-alterar aria-labelledby="alt-titulo">
+      <div class="dlg-in">
+        <div class="dlg-cab">
+          <span class="troca-ico" set:html={ICONE_TROCA}></span>
+          <div class="dlg-cab__txt">
+            <h2 id="alt-titulo">Alterar item</h2>
+            <p class="nota">Troque a marca, ajuste a quantidade ou tire o item do pedido.</p>
+          </div>
+          <button type="button" class="fechar" data-a-fechar aria-label="Fechar">×</button>
+        </div>
+
+        <div class="troca-vis">
+          <div class="troca-card" data-a-de></div>
+          <span class="troca-seta" set:html={ICONE_TROCA}></span>
+          <div class="troca-card troca-card--para" data-a-para></div>
+        </div>
+
+        <div class="linha-qtd">
+          <label class="campo"><span>Quantidade</span>
+            <input type="number" inputmode="numeric" min="1" max="999" data-a-qtd />
+          </label>
+          <button type="button" class="btn btn--perigo btn--peq" data-a-tirar>Tirar do pedido</button>
+        </div>
+
+        <label class="campo"><span>Trocar por outro produto <small>(opcional)</small></span>
+          <input type="search" placeholder="Buscar por nome, código ou código de barras" autocomplete="off" data-a-busca />
+        </label>
+        <p class="nota" data-a-rotulo></p>
+        <ul class="opcoes" data-a-opcoes></ul>
+
+        <label class="campo"><span>Motivo <small>(vai na mensagem ao cliente)</small></span>
+          <input list="motivos-alteracao" maxlength="300" placeholder="Ex.: troca de marca" data-a-motivo />
+        </label>
+        <datalist id="motivos-alteracao">
+          <option value="Troca de marca"></option>
+          <option value="Produto em falta no estoque"></option>
+          <option value="Quantidade disponível menor que a pedida"></option>
+          <option value="A pedido do cliente"></option>
+        </datalist>
+
+        <p class="nota" data-a-nota hidden></p>
+        <p class="resumo-alt" data-a-resumo></p>
+        <p class="msg" data-a-msg hidden></p>
+        <div class="dlg-acoes">
+          <button type="button" class="btn btn--primario" data-a-salvar>Salvar alteração</button>
+          <button type="button" class="btn btn--secundario" data-a-fechar>Cancelar</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Depois de alterar: enviar (ou não) a alteração ao cliente pelo WhatsApp -->
+    <dialog class="dlg dlg--avisar" data-avisar aria-labelledby="av-titulo">
+      <div class="dlg-in">
+        <div class="dlg-cab">
+          <span class="whats-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.3c.2-.6.2-1.1.1-1.2l-.5-.2Z"/></svg></span>
+          <div class="dlg-cab__txt">
+            <h2 id="av-titulo">Enviar a alteração ao cliente?</h2>
+            <p class="nota">Opcional. Se a alteração já foi combinada com o cliente, é só clicar em "Não enviar".</p>
+          </div>
+          <button type="button" class="fechar" data-v-fechar aria-label="Fechar">×</button>
+        </div>
+        <label class="campo"><span>Mensagem <small>(pode editar antes de enviar)</small></span>
+          <textarea rows="11" data-v-texto></textarea>
+        </label>
+        <p class="msg msg--erro" data-v-semtel hidden>O pedido não tem um telefone de WhatsApp válido. Copie a mensagem e envie por outro meio.</p>
+        <div class="dlg-acoes">
+          <a class="btn btn--whats" target="_blank" rel="noopener" data-v-enviar>Enviar pelo WhatsApp</a>
+          <button type="button" class="btn btn--secundario" data-v-copiar>Copiar</button>
+          <button type="button" class="btn btn--secundario" data-v-fechar>Não enviar</button>
+        </div>
+      </div>
+    </dialog>
+    <script id="fotos-farmacia" type="application/json" set:html={fotosFarmacia}></script>
+    <template id="icone-troca"><Fragment set:html={ICONE_TROCA} /></template>
+
   </div>
+
+  <!-- Cupom de separação para a impressora térmica (Epson TM-T20X II, bobina de 80 mm). Montado em montarCupom(). -->
+  <div class="cupom" data-cupom aria-hidden="true"
+       data-loja={loja.nomeFantasia} data-tel={loja.telefone} data-cnpj={loja.cnpj}></div>
 
   <script>
     import { exigirEquipe, proximosStatus } from '../../scripts/admin';
     import { cliente, brl, dataHora, esc, rotuloStatus, NOME_PAGAMENTO, NOME_ENTREGA, mensagemErro } from '../../scripts/sessao';
+    import { urlFoto } from '../../lib/url';
 
     await exigirEquipe();
     const sb = cliente();
-    const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+    const $ = <T extends HTMLElement = HTMLElement>(s: string, raiz: ParentNode = document) => raiz.querySelector<T>(s)!;
     const id = new URLSearchParams(location.search).get('id') || '';
     const msg = $('[data-msg]');
     const mostrar = (t: string, ok = false) => { msg.textContent = t; msg.hidden = !t; msg.className = `msg ${ok ? 'msg--ok' : 'msg--erro'}`; };
+    const fotosFarmacia: Record<string, string> = JSON.parse($('#fotos-farmacia').textContent || '{}');
+    const ICONE_TROCA = ($<HTMLTemplateElement>('#icone-troca')).innerHTML;
+    const EDITAVEIS = ['aguardando_pagamento', 'pago', 'separando'];
+    const PAGO_ONLINE = ['approved', 'authorized', 'in_process'];
+
+    let pedido: any = null;
+    let alteracoes: any[] = [];
+    const infoProduto = new Map<number, any>(); // cod_red -> { fotos, ean, laboratorio }
+
+    /** Foto principal do produto: a do painel ou, sem ela, a tirada na farmácia (pelo EAN). */
+    function fotoDe(p: any): string | null {
+      if (!p) return null;
+      if (p.fotos?.length) return urlFoto(p.fotos[0]);
+      const f = String(p.ean ?? '').split(',').map((e) => e.replace(/\D/g, '').replace(/^0+/, '')).map((e) => fotosFarmacia[e]).find(Boolean);
+      return f ? urlFoto(f) : null;
+    }
+    const mini = (url: string | null, tam = 44) => url
+      ? `<img class="mini-foto" src="${esc(url)}" alt="" width="${tam}" height="${tam}" loading="lazy" />`
+      : `<span class="mini-foto mini-foto--vazia" style="width:${tam}px;height:${tam}px" aria-hidden="true"></span>`;
+    const unid = (n: number) => `${n} ${n === 1 ? 'unidade' : 'unidades'}`;
+    const editavel = () => !!pedido && EDITAVEIS.includes(pedido.status);
+    const pagoOnline = () => !!pedido && pedido.pagamento !== 'na_entrega' && PAGO_ONLINE.includes(pedido.pagamento_status ?? '');
+
+    async function carregarProdutos(cods: number[]) {
+      const faltam = cods.filter((c) => !infoProduto.has(c));
+      if (!faltam.length) return;
+      const { data } = await sb.from('produtos').select('cod_red, ean, fotos, laboratorio').in('cod_red', faltam);
+      for (const p of data ?? []) infoProduto.set(Number(p.cod_red), p);
+    }
 
     async function carregar() {
-      const { data: p, error } = await sb.from('pedidos')
-        .select('*, pedido_itens(cod_red, nome, quantidade, preco_unit, total, tipo_venda), pedido_status_log(para, em)')
-        .eq('id', id).maybeSingle();
+      const [{ data: p, error }, { data: alts }] = await Promise.all([
+        sb.from('pedidos')
+          .select('*, pedido_itens(cod_red, nome, quantidade, preco_unit, total, tipo_venda), pedido_status_log(para, em)')
+          .eq('id', id).maybeSingle(),
+        sb.from('pedido_alteracoes').select('*').eq('pedido_id', id).order('id'),
+      ]);
       if (error || !p) { document.querySelector('[data-admin-conteudo]')!.innerHTML = `<p class="painel">${esc(error ? mensagemErro(error) : 'Pedido não encontrado.')}</p>`; return; }
+      pedido = p;
+      alteracoes = alts ?? [];
+      const itens = [...(p.pedido_itens ?? [])].sort((a: any, b: any) => a.nome.localeCompare(b.nome, 'pt-BR'));
+      await carregarProdutos(itens.map((i: any) => Number(i.cod_red)));
 
       document.title = `Pedido ${p.numero} | Painel`;
       $('[data-titulo]').textContent = `Pedido nº ${p.numero}`;
@@ -82,12 +215,25 @@ import { loja } from '../../data/loja';
       st.textContent = rotuloStatus(p.status, p.pagamento);
       st.className = `status status--${p.status}`;
       $('[data-receita]').hidden = !p.tem_prescricao;
-      $('[data-itens]').innerHTML = (p.pedido_itens ?? []).map((i: any) => `<tr>
-        <td>${i.cod_red}</td><td>${esc(i.nome)}${i.tipo_venda === 'prescricao' ? ' <span class="tag-receita">receita</span>' : ''}</td>
+
+      // Itens: foto, código com o botão de troca ao lado, nome, quantidade e valores
+      const pode = editavel();
+      $('[data-itens]').innerHTML = itens.map((i: any) => `<tr>
+        <td class="col-foto">${mini(fotoDe(infoProduto.get(Number(i.cod_red))))}</td>
+        <td class="col-cod"><span class="cod">${i.cod_red}</span>${pode
+          ? ` <button type="button" class="btn-troca nao-imprimir" data-alterar-item="${i.cod_red}" title="Alterar este item (trocar, mudar a quantidade ou tirar)" aria-label="Alterar ${esc(i.nome)}">${ICONE_TROCA}</button>` : ''}</td>
+        <td>${esc(i.nome)}${i.tipo_venda === 'prescricao' ? ' <span class="tag-receita">receita</span>' : ''}</td>
         <td><strong>${i.quantidade}</strong></td><td>${brl(i.preco_unit)}</td><td>${brl(i.total)}</td></tr>`).join('');
+      $('[data-dica-troca]').hidden = !pode;
       $('[data-subtotal]').textContent = brl(p.subtotal);
       $('[data-frete]').textContent = Number(p.frete) ? brl(p.frete) : 'Grátis';
       $('[data-total]').textContent = brl(p.total);
+
+      // Alterações feitas na conferência
+      $('[data-alteracoes]').hidden = !alteracoes.length;
+      $('[data-alt-lista]').innerHTML = alteracoes.map((a) => `<li><span>${esc(descreverAlteracao(a))}</span>
+        <small>${dataHora(a.em)} · total ${brl(a.total_de)} → ${brl(a.total_para)}</small></li>`).join('');
+
       $('[data-cliente]').textContent = p.cliente_nome ?? (p.anonimizado ? '(conta excluída)' : '—');
       $('[data-telefone]').textContent = p.cliente_telefone ?? '—';
       $('[data-email]').textContent = p.cliente_email ?? '—';
@@ -95,14 +241,23 @@ import { loja } from '../../data/loja';
       const e = p.endereco;
       $('[data-endereco]').textContent = e?.logradouro
         ? `${e.logradouro}, ${e.numero}${e.complemento ? ` - ${e.complemento}` : ''} · ${e.bairro} · ${e.cidade}/${e.uf} · CEP ${e.cep}` : (e ? `${e.cidade}/${e.uf}` : '—');
-      $('[data-pagamento]').textContent = `${NOME_PAGAMENTO[p.pagamento] ?? p.pagamento}${p.pago_em ? ` · pago em ${dataHora(p.pago_em)}` : ''}`;
+      const SIT_MP: Record<string, string> = { approved: 'aprovado', pending: 'pendente', in_process: 'em análise', authorized: 'autorizado',
+        rejected: 'recusado', cancelled: 'cancelado', refunded: 'estornado', charged_back: 'contestado (chargeback)' };
+      const mp = p.mp_payment_id ? ` · Mercado Pago nº ${p.mp_payment_id}: ${SIT_MP[p.pagamento_status] ?? p.pagamento_status ?? '—'}${p.parcelas > 1 ? ` · ${p.parcelas}x` : ''}` : '';
+      $('[data-pagamento]').textContent = `${NOME_PAGAMENTO[p.pagamento] ?? p.pagamento}${p.pago_em ? ` · pago em ${dataHora(p.pago_em)}` : ''}${mp}`;
+      // Pagamento aprovado num pedido cancelado, ou contestado/estornado depois: a equipe precisa agir
+      const alerta = (p.status === 'cancelado' && p.pagamento_status === 'approved')
+        ? 'Pagamento APROVADO num pedido cancelado: faça o estorno no painel do Mercado Pago.'
+        : ['refunded', 'charged_back'].includes(p.pagamento_status) && p.status !== 'cancelado'
+          ? 'O pagamento foi estornado ou contestado no Mercado Pago. Confira antes de entregar.' : '';
+      if (alerta) mostrar(alerta);
       $('[data-obs]').textContent = p.observacao || '—';
-      const tel = String(p.cliente_telefone ?? '').replace(/\D/g, '');
       const whats = $<HTMLAnchorElement>('[data-whats]');
-      whats.hidden = tel.length < 10;
-      whats.href = `https://wa.me/55${tel.replace(/^55/, '')}?text=${encodeURIComponent(`Olá! Aqui é da Farmácia São Benedito, sobre o seu pedido nº ${p.numero}.`)}`;
+      const link = linkWhats('');
+      whats.hidden = !link;
+      if (link) whats.href = linkWhats(`Olá! Aqui é da Farmácia São Benedito, sobre o seu pedido nº ${p.numero}.`)!;
 
-      const acoes = proximosStatus(p.status, p.entrega);
+      const acoes = proximosStatus(p.status, p.entrega, p.pagamento);
       $('[data-acoes]').innerHTML = acoes.length
         ? acoes.map((a) => `<button type="button" class="btn ${a.perigo ? 'btn--perigo' : 'btn--primario'}" data-para="${a.para}">${esc(a.rotulo)}</button>`).join('')
         : '<p class="nota">Pedido finalizado.</p>';
@@ -111,6 +266,231 @@ import { loja } from '../../data/loja';
       $('[data-pedido]').hidden = false;
     }
 
+    /** Link do WhatsApp do cliente com o texto (null sem telefone válido). */
+    function linkWhats(texto: string): string | null {
+      const tel = String(pedido?.cliente_telefone ?? '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+      if (tel.length < 10 || tel.length > 11) return null;
+      return `https://wa.me/55${tel}?text=${encodeURIComponent(texto)}`;
+    }
+
+    function descreverAlteracao(a: any): string {
+      const motivo = a.motivo ? ` (${a.motivo})` : '';
+      if (a.tipo === 'troca') return `Troca: ${a.nome_de} (${unid(a.quantidade_de)}) por ${a.nome_para} (${unid(a.quantidade_para)})${motivo}`;
+      if (a.tipo === 'remocao') return `Retirado: ${a.nome_de} (${unid(a.quantidade_de)})${motivo}`;
+      return `Quantidade: ${a.nome_de} de ${a.quantidade_de} para ${a.quantidade_para}${motivo}`;
+    }
+
+    /** Mensagem ao cliente com uma ou mais alterações, perguntando se aceita. */
+    function mensagemAlteracoes(lista: any[]): string {
+      const nome = String(pedido.cliente_nome ?? '').trim().split(/\s+/)[0];
+      const primeira = lista[0];
+      const ultima = lista[lista.length - 1];
+      const linhas = lista.map((a) => {
+        if (a.tipo === 'troca') return `• Trocamos *${a.nome_de}* (${unid(a.quantidade_de)}) por *${a.nome_para}* (${unid(a.quantidade_para)})${a.motivo ? ` — ${a.motivo}` : ''}`;
+        if (a.tipo === 'remocao') return `• Retiramos *${a.nome_de}* do pedido${a.motivo ? ` — ${a.motivo}` : ''}`;
+        return `• *${a.nome_de}*: de ${a.quantidade_de} para ${unid(a.quantidade_para)}${a.motivo ? ` — ${a.motivo}` : ''}`;
+      });
+      const mudouTotal = Number(primeira.total_de) !== Number(ultima.total_para);
+      return [
+        `Olá${nome ? `, ${nome}` : ''}! Aqui é da Farmácia São Benedito, sobre o seu pedido nº ${pedido.numero}.`,
+        '',
+        `Na conferência, precisamos fazer ${lista.length > 1 ? 'algumas alterações' : 'uma alteração'}:`,
+        ...linhas,
+        '',
+        mudouTotal ? `Novo total: *${brl(ultima.total_para)}* (antes ${brl(primeira.total_de)}).` : `O total continua ${brl(ultima.total_para)}.`,
+        pagoOnline() && Number(ultima.total_para) < Number(primeira.total_de)
+          ? `A diferença de ${brl(Number(primeira.total_de) - Number(ultima.total_para))} será estornada no seu pagamento.` : '',
+        '',
+        'Você aceita? Responda *SIM* para confirmarmos, ou nos diga se prefere outra opção.',
+      ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n');
+    }
+
+    // ---------- avisar o cliente (opcional)
+    const dlgAvisar = $<HTMLDialogElement>('[data-avisar]');
+    const txtAvisar = $<HTMLTextAreaElement>('[data-v-texto]');
+    function abrirAviso(lista: any[]) {
+      if (!lista.length) return;
+      txtAvisar.value = mensagemAlteracoes(lista);
+      atualizarLinkAviso();
+      dlgAvisar.showModal();
+    }
+    function atualizarLinkAviso() {
+      const link = linkWhats(txtAvisar.value);
+      const enviar = $<HTMLAnchorElement>('[data-v-enviar]');
+      enviar.hidden = !link;
+      if (link) enviar.href = link;
+      $('[data-v-semtel]').hidden = !!link;
+    }
+    txtAvisar.addEventListener('input', atualizarLinkAviso);
+    $('[data-v-enviar]').addEventListener('click', () => setTimeout(() => dlgAvisar.close(), 300));
+    $('[data-v-copiar]').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(txtAvisar.value); } catch { txtAvisar.select(); document.execCommand('copy'); }
+      $('[data-v-copiar]').textContent = 'Copiado!';
+      setTimeout(() => { $('[data-v-copiar]').textContent = 'Copiar'; }, 2000);
+    });
+    dlgAvisar.querySelectorAll('[data-v-fechar]').forEach((b) => b.addEventListener('click', () => dlgAvisar.close()));
+    $('[data-avisar-todas]').addEventListener('click', () => abrirAviso(alteracoes));
+
+    // ---------- alterar um item
+    const dlgAlt = $<HTMLDialogElement>('[data-alterar]');
+    const qtdAlt = $<HTMLInputElement>('[data-a-qtd]');
+    const buscaAlt = $<HTMLInputElement>('[data-a-busca]');
+    const opcoesAlt = $('[data-a-opcoes]');
+    const msgAlt = $('[data-a-msg]');
+    let itemAlt: any = null;   // item do pedido sendo alterado
+    let novoProd: any = null;  // produto escolhido para entrar no lugar (null = mesmo produto)
+    let tirar = false;
+    let resultados: any[] = [];
+    let espera: ReturnType<typeof setTimeout> | null = null;
+
+    const cardProduto = (p: any, rotulo: string, qtd: number, preco: number) => `
+      <span class="troca-card__rot">${rotulo}</span>
+      ${mini(fotoDe(p), 56)}
+      <strong>${esc(p.nome)}</strong>
+      <small>${esc([p.laboratorio, `cód. ${p.cod_red}`].filter(Boolean).join(' · '))}</small>
+      <small>${unid(qtd)} × ${brl(preco)} = <strong>${brl(preco * qtd)}</strong></small>`;
+
+    function desenharAlteracao() {
+      if (!itemAlt) return;
+      const info = { ...itemAlt, ...(infoProduto.get(Number(itemAlt.cod_red)) ?? {}) };
+      const qtd = Math.max(0, Math.trunc(Number(qtdAlt.value) || 0));
+      $('[data-a-de]').innerHTML = cardProduto(info, 'No pedido', itemAlt.quantidade, Number(itemAlt.preco_unit));
+      const para = $('[data-a-para]');
+      if (tirar) {
+        para.innerHTML = '<span class="troca-card__rot">Depois</span><strong class="tirado">Item retirado do pedido</strong>';
+      } else if (novoProd) {
+        para.innerHTML = `${cardProduto(novoProd, 'Entra no lugar', qtd || 1, Number(novoProd.preco))}
+          ${novoProd.estoque <= 0 ? '<small class="alerta-estoque">Estoque do site zerado: confira na prateleira.</small>' : ''}
+          <button type="button" class="btn--link" data-a-desfazer>Manter o produto original</button>`;
+      } else {
+        para.innerHTML = qtd !== itemAlt.quantidade
+          ? cardProduto(info, 'Depois', qtd, Number(itemAlt.preco_unit))
+          : '<span class="troca-card__rot">Depois</span><span class="nota">Busque outro produto abaixo ou mude a quantidade.</span>';
+      }
+      // estimativa do novo total (o valor certo é calculado no banco ao salvar)
+      const antes = Number(itemAlt.total);
+      const depois = tirar ? 0 : novoProd ? Number(novoProd.preco) * (qtd || 1) : Number(itemAlt.preco_unit) * qtd;
+      const novoTotal = Number(pedido.total) - antes + depois;
+      const mudou = tirar || !!novoProd || qtd !== itemAlt.quantidade;
+      $('[data-a-resumo]').textContent = mudou ? `Total do pedido: ${brl(pedido.total)} → ${brl(novoTotal)}` : '';
+      const nota = $('[data-a-nota]');
+      nota.hidden = !pagoOnline();
+      nota.textContent = pagoOnline()
+        ? 'Pedido já pago pelo site: o novo total não pode passar do valor pago. Se diminuir, estorne a diferença no painel do Mercado Pago.' : '';
+      $<HTMLButtonElement>('[data-a-salvar]').disabled = !mudou || (!tirar && qtd < 1);
+      $<HTMLButtonElement>('[data-a-tirar]').textContent = tirar ? 'Manter no pedido' : 'Tirar do pedido';
+      qtdAlt.disabled = tirar;
+    }
+
+    function abrirAlteracao(cod: number) {
+      itemAlt = (pedido?.pedido_itens ?? []).find((i: any) => Number(i.cod_red) === cod);
+      if (!itemAlt) return;
+      novoProd = null; tirar = false; resultados = [];
+      qtdAlt.value = String(itemAlt.quantidade);
+      buscaAlt.value = '';
+      ($<HTMLInputElement>('[data-a-motivo]')).value = '';
+      opcoesAlt.innerHTML = '';
+      $('[data-a-rotulo]').textContent = '';
+      msgAlt.hidden = true;
+      desenharAlteracao();
+      dlgAlt.showModal();
+      qtdAlt.focus();
+    }
+
+    async function buscarSubstitutos() {
+      const q = buscaAlt.value.trim();
+      if (q.length < 2) { opcoesAlt.innerHTML = ''; $('[data-a-rotulo]').textContent = ''; return; }
+      $('[data-a-rotulo]').textContent = 'Buscando…';
+      let consulta = sb.from('produtos').select('cod_red, nome, laboratorio, preco, estoque, ean, fotos, pendente, liberado_manual, tipo_venda')
+        .order('estoque', { ascending: false }).limit(20);
+      if (/^\d+$/.test(q)) consulta = q.length >= 8 ? consulta.ilike('ean', `%${q}%`) : consulta.eq('cod_red', Number(q));
+      else consulta = consulta.ilike('nome', `%${q.replace(/[%_]/g, '').replace(/\s+/g, '%')}%`);
+      const { data, error } = await consulta;
+      if (q !== buscaAlt.value.trim()) return; // o texto mudou enquanto buscava
+      if (error) { $('[data-a-rotulo]').textContent = mensagemErro(error); return; }
+      const noPedido = new Set((pedido.pedido_itens ?? []).map((i: any) => Number(i.cod_red)));
+      resultados = (data ?? []).filter((p: any) => !noPedido.has(Number(p.cod_red)) && !(p.pendente && !p.liberado_manual));
+      $('[data-a-rotulo]').textContent = resultados.length ? 'Escolha o produto que entra no lugar:' : 'Nenhum produto encontrado.';
+      opcoesAlt.innerHTML = resultados.map((p, i) => `<li><button type="button" class="opcao-prod${novoProd?.cod_red === p.cod_red ? ' opcao-prod--sel' : ''}" data-escolher="${i}">
+        ${mini(fotoDe(p), 40)}
+        <span class="opcao-prod__txt"><strong>${esc(p.nome)}</strong>
+          <small>${esc([p.laboratorio, `cód. ${p.cod_red}`].filter(Boolean).join(' · '))}${p.tipo_venda === 'prescricao' ? ' · receita' : ''}</small></span>
+        <span class="opcao-prod__val"><strong>${brl(p.preco)}</strong><small class="${p.estoque > 0 ? '' : 'sem-estoque'}">estoque ${p.estoque}</small></span>
+      </button></li>`).join('');
+    }
+
+    buscaAlt.addEventListener('input', () => {
+      if (espera) clearTimeout(espera);
+      espera = setTimeout(buscarSubstitutos, 300);
+    });
+    opcoesAlt.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-escolher]');
+      if (!b) return;
+      novoProd = resultados[Number(b.dataset.escolher)];
+      tirar = false;
+      if (!($<HTMLInputElement>('[data-a-motivo]')).value) ($<HTMLInputElement>('[data-a-motivo]')).value = 'Troca de marca';
+      opcoesAlt.querySelectorAll('.opcao-prod').forEach((x) => x.classList.toggle('opcao-prod--sel', x === b));
+      desenharAlteracao();
+    });
+    $('[data-a-para]').addEventListener('click', (ev) => {
+      if (!(ev.target as HTMLElement).closest('[data-a-desfazer]')) return;
+      novoProd = null;
+      opcoesAlt.querySelectorAll('.opcao-prod--sel').forEach((x) => x.classList.remove('opcao-prod--sel'));
+      desenharAlteracao();
+    });
+    qtdAlt.addEventListener('input', desenharAlteracao);
+    $('[data-a-tirar]').addEventListener('click', () => {
+      tirar = !tirar;
+      if (tirar) novoProd = null;
+      desenharAlteracao();
+    });
+    dlgAlt.querySelectorAll('[data-a-fechar]').forEach((b) => b.addEventListener('click', () => dlgAlt.close()));
+
+    $('[data-a-salvar]').addEventListener('click', async () => {
+      if (!itemAlt) return;
+      const b = $<HTMLButtonElement>('[data-a-salvar]');
+      const qtd = Math.trunc(Number(qtdAlt.value) || 0);
+      if (tirar && !confirm(`Tirar ${itemAlt.nome} do pedido?`)) return;
+      b.disabled = true;
+      msgAlt.hidden = true;
+      const { error } = await sb.rpc('admin_alterar_item', {
+        p_pedido_id: id,
+        p_cod_red: itemAlt.cod_red,
+        p_novo_cod_red: novoProd ? novoProd.cod_red : null,
+        p_quantidade: tirar ? 0 : qtd,
+        p_motivo: ($<HTMLInputElement>('[data-a-motivo]')).value.trim() || null,
+      });
+      if (error) {
+        b.disabled = false;
+        msgAlt.hidden = false; msgAlt.className = 'msg msg--erro';
+        msgAlt.textContent = erroAlteracao(error);
+        return;
+      }
+      if (novoProd) infoProduto.set(Number(novoProd.cod_red), novoProd);
+      dlgAlt.close();
+      await carregar();
+      mostrar('Pedido alterado. O total foi recalculado.', true);
+      // Pergunta se quer avisar o cliente (opcional: às vezes já foi combinado pelo WhatsApp)
+      abrirAviso(alteracoes.slice(-1));
+    });
+
+    function erroAlteracao(e: any): string {
+      const m = String(e?.message ?? '');
+      if (/total_acima_do_pago:([\d.]+)/.test(m)) return `O pedido já foi pago pelo site (${brl(Number(RegExp.$1))}); o novo total não pode passar desse valor.`;
+      if (/pedido_nao_editavel/.test(m)) return 'Este pedido não pode mais ser alterado (já saiu, foi entregue ou cancelado).';
+      if (/pedido_sem_itens/.test(m)) return 'O pedido precisa ficar com pelo menos um item. Para desistir de tudo, cancele o pedido.';
+      if (/item_duplicado/.test(m)) return 'Esse produto já está no pedido: altere a quantidade dele em vez de trocar.';
+      if (/produto_bloqueado/.test(m)) return 'Esse produto está bloqueado pelos filtros da loja.';
+      if (/quantidade_invalida/.test(m)) return 'Quantidade inválida.';
+      if (/sem_alteracao/.test(m)) return 'Nada mudou.';
+      return mensagemErro(e);
+    }
+
+    // ---------- status, impressão
+    $('[data-itens]').addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-alterar-item]');
+      if (b) abrirAlteracao(Number(b.dataset.alterarItem));
+    });
     $('[data-acoes]').addEventListener('click', async (ev) => {
       const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-para]');
       if (!b) return;
@@ -121,7 +501,78 @@ import { loja } from '../../data/loja';
       mostrar('Status atualizado.', true);
       carregar();
     });
-    $('[data-imprimir]').addEventListener('click', () => window.print());
+    // ---------- cupom de separação (impressora térmica de 80 mm)
+    const cupom = $('[data-cupom]');
+    const linhaDupla = '<hr class="cp-hr cp-hr--dupla" />';
+    const linha = '<hr class="cp-hr" />';
+
+    function montarCupom() {
+      const p = pedido;
+      if (!p) return;
+      const itens = [...(p.pedido_itens ?? [])].sort((a: any, b: any) => a.nome.localeCompare(b.nome, 'pt-BR'));
+      const qtdTotal = itens.reduce((s: number, i: any) => s + i.quantidade, 0);
+      const e = p.endereco;
+      const endereco = e?.logradouro
+        ? `${e.logradouro}, ${e.numero}${e.complemento ? ` - ${e.complemento}` : ''} - ${e.bairro} - ${e.cidade}/${e.uf}` : '';
+      const campo = (rot: string, val: string) => val ? `<div class="cp-campo"><b>${rot}:</b> ${esc(val)}</div>` : '';
+      const pago = p.pago_em || ['approved'].includes(p.pagamento_status ?? '');
+      const pagamento = `${NOME_PAGAMENTO[p.pagamento] ?? p.pagamento}${p.parcelas > 1 ? ` ${p.parcelas}x` : ''}${pago ? ' (PAGO)' : p.pagamento === 'na_entrega' ? ' (A RECEBER)' : ' (AGUARDANDO)'}`;
+      cupom.innerHTML = `
+        <div class="cp-centro cp-loja">${esc(cupom.dataset.loja ?? '')}</div>
+        <div class="cp-centro">Tel. ${esc(cupom.dataset.tel ?? '')}</div>
+        ${linhaDupla}
+        <div class="cp-centro cp-titulo">SEPARAÇÃO DO PEDIDO</div>
+        <div class="cp-centro cp-numero">Nº ${p.numero}</div>
+        <div class="cp-centro">Feito em ${esc(dataHora(p.criado_em))}</div>
+        <div class="cp-centro cp-nao-fiscal">*** NÃO É DOCUMENTO FISCAL ***</div>
+        ${linha}
+        ${campo('Cliente', p.cliente_nome ?? (p.anonimizado ? '(conta excluída)' : ''))}
+        ${campo('Telefone', p.cliente_telefone ?? '')}
+        ${campo('Entrega', NOME_ENTREGA[p.entrega] ?? p.entrega)}
+        ${campo('Endereço', endereco)}
+        ${e?.cep ? campo('CEP', e.cep) : ''}
+        ${campo('Pagamento', pagamento)}
+        ${p.observacao ? `${linha}<div class="cp-obs"><b>OBS:</b> ${esc(p.observacao)}</div>` : ''}
+        ${p.tem_prescricao ? `${linha}<div class="cp-destaque">CONFERIR RECEITA NA ENTREGA</div>` : ''}
+        ${linhaDupla}
+        <div class="cp-cab-itens"><span>QTD  PRODUTO</span><span>TOTAL</span></div>
+        ${linha}
+        ${itens.map((i: any) => `<div class="cp-item">
+          <div class="cp-item__l1"><span class="cp-caixa"></span><b class="cp-qtd">${i.quantidade}x</b><span class="cp-nome">${esc(i.nome)}${i.tipo_venda === 'prescricao' ? ' <b>[RECEITA]</b>' : ''}</span></div>
+          <div class="cp-item__l2"><span>Cód ${i.cod_red}</span><span>${brl(i.preco_unit)} un.</span><b>${brl(i.total)}</b></div>
+        </div>`).join('')}
+        ${linha}
+        <div class="cp-tot"><span>Itens: ${itens.length} (${qtdTotal} un.)</span></div>
+        <div class="cp-tot"><span>Subtotal</span><span>${brl(p.subtotal)}</span></div>
+        <div class="cp-tot"><span>Frete</span><span>${Number(p.frete) ? brl(p.frete) : 'Grátis'}</span></div>
+        <div class="cp-tot cp-total"><span>TOTAL</span><span>${brl(p.total)}</span></div>
+        ${alteracoes.length ? `${linha}<div class="cp-sub">ALTERAÇÕES NA CONFERÊNCIA</div>
+          ${alteracoes.map((a) => `<div class="cp-alt">- ${esc(descreverAlteracao(a))}</div>`).join('')}` : ''}
+        ${linhaDupla}
+        <div class="cp-assin">Separado por: ______________________</div>
+        <div class="cp-assin">Conferido por: _____________________</div>
+        <div class="cp-assin">Entregue em: ____/____ às ____:____</div>
+        <div class="cp-assin">Recebido por: ______________________</div>
+        ${linha}
+        <div class="cp-centro cp-rodape">Impresso em ${esc(dataHora(new Date().toISOString()))}</div>`;
+    }
+
+    // O tamanho da página acompanha o cupom: 80 mm de largura e só o comprimento necessário
+    // (a TM-T20X II corta logo depois, sem desperdiçar bobina).
+    const estiloPagina = document.createElement('style');
+    document.head.append(estiloPagina);
+    function imprimirCupom() {
+      montarCupom();
+      document.body.classList.add('imprimindo-cupom');
+      const alturaMm = Math.ceil(cupom.getBoundingClientRect().height * 25.4 / 96) + 8;
+      estiloPagina.textContent = `@page { size: 80mm ${Math.max(alturaMm, 60)}mm; margin: 0; }`;
+      window.print();
+    }
+    window.addEventListener('afterprint', () => {
+      document.body.classList.remove('imprimindo-cupom');
+      estiloPagina.textContent = '';
+    });
+    $('[data-imprimir]').addEventListener('click', imprimirCupom);
 
     carregar();
   </script>
@@ -130,13 +581,31 @@ import { loja } from '../../data/loja';
 <style>
   .voltar { margin: 0 0 8px; }
   .det-grade { display: grid; gap: 12px; }
-  @media (min-width: 900px) { .det-grade { grid-template-columns: 1.4fr 1fr; align-items: start; } }
-  .lado { display: grid; gap: 12px; }
+  @media (min-width: 900px) { .det-grade { grid-template-columns: 1.4fr 1fr; align-items: start; } .alteracoes { grid-column: 1; } .lado { grid-column: 2; grid-row: 1 / span 2; } }
+  .lado { display: grid; gap: 12px; align-content: start; }
   .lado .painel + .painel { margin-top: 0; }
+  .det-grade > .painel + .painel { margin-top: 0; }
   .itens { font-size: .9rem; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  :global(.itens .col-foto) { width: 52px; padding-right: 0; }
+  :global(.itens .col-cod) { white-space: nowrap; }
+  :global(.mini-foto) { display: block; border: 1px solid var(--borda); border-radius: 8px; background: #fff; object-fit: contain; }
+  :global(.mini-foto--vazia) { background: var(--fundo); }
+  :global(.btn-troca) { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-left: 4px; vertical-align: middle; border: 1px solid #bfdbfe; border-radius: 8px; background: var(--azul-claro); color: var(--azul); cursor: pointer; padding: 0; }
+  :global(.btn-troca:hover), :global(.btn-troca:focus-visible) { background: var(--azul); color: #fff; border-color: var(--azul); }
+  :global(.btn-troca svg) { width: 16px; height: 16px; }
+  .troca-ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--azul-claro); color: var(--azul); flex: none; }
+  .troca-ico :global(svg) { width: 20px; height: 20px; }
+  .troca-ico--mini { width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
+  .troca-ico--mini :global(svg) { width: 14px; height: 14px; }
+  .dica-troca { margin: 8px 0 0; font-size: .82rem; display: flex; align-items: center; gap: 6px; }
   .totais { display: grid; grid-template-columns: 1fr auto; gap: 4px; margin: 10px 0 0; }
   .totais dd { margin: 0; text-align: right; }
   .totais .total { font-weight: 800; font-size: 1.1rem; }
+  .alt-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .alt-cab h2 { margin: 0; display: flex; align-items: center; gap: 6px; }
+  .alt-lista { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: .86rem; }
+  :global(.alt-lista small) { display: block; color: var(--texto-3); }
   .ficha { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .88rem; margin: 0; }
   .ficha dt { color: var(--texto-3); }
   .ficha dd { margin: 0; overflow-wrap: anywhere; }
@@ -146,6 +615,92 @@ import { loja } from '../../data/loja';
   :global(.historico span) { color: var(--texto-3); }
   .aviso { margin: 0 0 10px; }
   .nota { color: var(--texto-3); margin: 0; }
-  .rodape-impressao { display: none; }
-  @media print { .rodape-impressao { display: block; margin-top: 16px; font-size: .8rem; } .det-grade { grid-template-columns: 1fr 1fr; } }
+  :global(.btn--peq) { min-height: 32px; padding: 0 10px; font-size: .8rem; white-space: nowrap; }
+
+  /* janelas */
+  .dlg { border: 0; border-radius: 14px; padding: 0; width: min(620px, calc(100vw - 24px)); max-height: calc(100vh - 24px); box-shadow: 0 20px 50px rgb(0 0 0 / .25); }
+  .dlg::backdrop { background: rgb(15 23 42 / .5); }
+  .dlg-in { padding: 16px; display: grid; gap: 12px; }
+  .dlg-cab { display: flex; align-items: flex-start; gap: 10px; }
+  .dlg-cab__txt { flex: 1; min-width: 0; }
+  .dlg-cab h2 { margin: 0; font-size: 1.05rem; }
+  .fechar { border: 0; background: none; font-size: 1.6rem; line-height: 1; cursor: pointer; color: var(--texto-3); padding: 0 4px; }
+  .dlg-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+  .campo { display: grid; gap: 4px; font-size: .85rem; }
+  .campo small { color: var(--texto-3); font-weight: 400; }
+  .campo input, .campo textarea { border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 16px; }
+  .campo textarea { font-size: .9rem; resize: vertical; }
+  .troca-vis { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; }
+  .troca-seta { display: grid; place-items: center; color: var(--azul); }
+  .troca-seta :global(svg) { width: 22px; height: 22px; }
+  .troca-card { border: 1px solid var(--borda); border-radius: 12px; padding: 10px; display: grid; gap: 4px; justify-items: start; align-content: start; font-size: .85rem; background: #fff; }
+  .troca-card--para { border-color: var(--azul); background: var(--azul-claro); }
+  :global(.troca-card__rot) { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--texto-3); }
+  :global(.troca-card small) { color: var(--texto-2); }
+  :global(.tirado) { color: var(--vermelho); }
+  :global(.alerta-estoque) { color: var(--ambar) !important; font-weight: 600; }
+  @media (max-width: 520px) { .troca-vis { grid-template-columns: 1fr; } .troca-seta { transform: rotate(90deg); } }
+  .linha-qtd { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+  .linha-qtd .campo input { width: 110px; }
+  .opcoes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+  :global(.opcao-prod) { width: 100%; display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; text-align: left; border: 1px solid var(--borda); border-radius: 10px; background: #fff; padding: 6px 8px; cursor: pointer; font: inherit; font-size: .84rem; }
+  :global(.opcao-prod:hover) { border-color: var(--azul); }
+  :global(.opcao-prod--sel) { border-color: var(--azul); background: var(--azul-claro); }
+  :global(.opcao-prod__txt) { display: grid; min-width: 0; }
+  :global(.opcao-prod__txt small), :global(.opcao-prod__val small) { color: var(--texto-3); }
+  :global(.opcao-prod__val) { display: grid; justify-items: end; white-space: nowrap; }
+  :global(.sem-estoque) { color: var(--vermelho) !important; }
+  .resumo-alt { margin: 0; font-weight: 700; }
+  .whats-ico { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #dcfce7; color: #15803d; flex: none; }
+  .whats-ico svg { width: 20px; height: 20px; }
+
+  @media print {
+    .det-grade { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+
+<style is:global>
+  /* ---------- cupom de separação: Epson TM-T20X II, bobina de 80 mm (área impressa de ~72 mm) ---------- */
+  .cupom { display: none; }
+  body.imprimindo-cupom .cupom {
+    display: block; position: static; width: 72mm; margin: 0 auto; padding: 2mm 0 4mm;
+    color: #000; background: #fff; font-family: Arial, Helvetica, sans-serif; font-size: 11.5px; line-height: 1.3;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  @media print {
+    /* só o cupom vai para a impressora (o resto some, para não gerar bobina em branco) */
+    body.imprimindo-cupom { background: #fff !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; }
+    body.imprimindo-cupom > *:not(:has(.cupom)) { display: none !important; }
+    body.imprimindo-cupom *:has(.cupom) { display: block !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
+      box-shadow: none !important; background: none !important; max-width: none !important; width: auto !important; min-height: 0 !important; }
+    body.imprimindo-cupom *:has(.cupom) > *:not(.cupom):not(:has(.cupom)) { display: none !important; }
+  }
+  /* na tela (antes de imprimir) o cupom fica fora da vista */
+  @media screen { body.imprimindo-cupom .cupom { position: absolute; left: -9999px; top: 0; } }
+
+  .cupom b { font-weight: 700; }
+  .cp-centro { text-align: center; }
+  .cp-loja { font-size: 15px; font-weight: 800; text-transform: uppercase; letter-spacing: .02em; }
+  .cp-titulo { font-size: 13px; font-weight: 800; letter-spacing: .04em; }
+  .cp-numero { font-size: 26px; font-weight: 900; line-height: 1.1; margin: 1mm 0; }
+  .cp-nao-fiscal { font-size: 10px; margin-top: 1mm; }
+  .cp-hr { border: 0; border-top: 1px dashed #000; margin: 2mm 0; }
+  .cp-hr--dupla { border-top: 3px double #000; }
+  .cp-campo { margin: .5mm 0; overflow-wrap: anywhere; }
+  .cp-obs { overflow-wrap: anywhere; font-size: 12.5px; }
+  .cp-destaque { border: 2px solid #000; text-align: center; font-weight: 900; font-size: 13px; padding: 1mm; }
+  .cp-cab-itens { display: flex; justify-content: space-between; font-weight: 800; font-size: 10.5px; }
+  .cp-item { padding: 1mm 0; border-bottom: 1px dotted #000; break-inside: avoid; }
+  .cp-item:last-of-type { border-bottom: 0; }
+  .cp-item__l1 { display: flex; gap: 1.5mm; align-items: flex-start; font-size: 12.5px; }
+  .cp-caixa { flex: none; width: 3.2mm; height: 3.2mm; border: 1.5px solid #000; margin-top: .6mm; }
+  .cp-qtd { flex: none; font-size: 14px; min-width: 7mm; }
+  .cp-nome { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+  .cp-item__l2 { display: flex; justify-content: space-between; gap: 2mm; padding-left: 5mm; font-size: 11px; }
+  .cp-tot { display: flex; justify-content: space-between; margin: .5mm 0; }
+  .cp-total { font-size: 16px; font-weight: 900; margin-top: 1mm; }
+  .cp-sub { font-weight: 800; font-size: 11px; margin-bottom: 1mm; }
+  .cp-alt { font-size: 10.5px; overflow-wrap: anywhere; }
+  .cp-assin { margin: 3.5mm 0 0; font-size: 11px; white-space: nowrap; overflow: hidden; }
+  .cp-rodape { font-size: 9.5px; margin-top: 1mm; }
 </style>

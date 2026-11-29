@@ -2,6 +2,8 @@
 import Base from '../layouts/Base.astro';
 import { u } from '../lib/url';
 import { loja, enderecoCompleto } from '../data/loja';
+// Pagamento online só aparece quando a chave pública do Mercado Pago está configurada no build
+const online = !!import.meta.env.PUBLIC_MP_PUBLIC_KEY;
 ---
 <Base title="Finalizar compra" noindex>
   <h1 class="titulo">Finalizar compra</h1>
@@ -39,8 +41,8 @@ import { loja, enderecoCompleto } from '../data/loja';
         <h2>3. Pagamento</h2>
         <div class="opcoes">
           <label class="opcao"><input type="radio" name="pagamento" value="na_entrega" checked /><span><strong>Pagar na entrega ou retirada</strong><small>Cartão de débito/crédito na maquininha, Pix ou dinheiro</small></span></label>
-          <label class="opcao opcao--off"><input type="radio" name="pagamento" value="pix" disabled /><span><strong>Pix pelo site</strong><small>Em breve</small></span></label>
-          <label class="opcao opcao--off"><input type="radio" name="pagamento" value="cartao_online" disabled /><span><strong>Cartão de crédito pelo site</strong><small>Em breve, com parcelamento</small></span></label>
+          <label class:list={['opcao', { 'opcao--off': !online }]}><input type="radio" name="pagamento" value="cartao_online" disabled={!online} /><span><strong>Cartão de crédito ou débito pelo site</strong><small>{online ? 'Em até 6x sem juros (parcela mínima de R$ 30), pelo Mercado Pago' : 'Em breve'}</small></span></label>
+          <label class:list={['opcao', { 'opcao--off': !online }]}><input type="radio" name="pagamento" value="pix" disabled={!online} /><span><strong>Pix pelo site</strong><small>{online ? 'QR Code na hora, confirmação automática' : 'Em breve'}</small></span></label>
         </div>
       </section>
 
@@ -185,6 +187,7 @@ import { loja, enderecoCompleto } from '../data/loja';
         });
         if (error) throw error;
         removerItens(itens.map((i) => i.cod_red)); // os desmarcados continuam no carrinho
+        // Cartão ou Pix: a página do pedido abre o formulário de pagamento do Mercado Pago
         location.replace(`${BASE}/conta/pedido/?id=${data.id}&novo=1`);
       } catch (e: any) {
         botao.disabled = false; botao.textContent = 'Confirmar pedido';
@@ -220,7 +223,7 @@ import { loja, enderecoCompleto } from '../data/loja';
   :global(.opcao span) { display: grid; gap: 1px; min-width: 0; }
   :global(.opcao small) { color: var(--texto-3); font-size: .78rem; }
   :global(.opcao em) { font-style: normal; font-weight: 700; white-space: nowrap; }
-  .opcao--off { opacity: .55; cursor: not-allowed; }
+  :global(.opcao--off) { opacity: .55; cursor: not-allowed; }
   .novo-endereco { margin-top: 10px; display: grid; gap: 10px; }
   .btn--link { margin-top: 8px; font-size: .88rem; }
   .resumo { display: grid; gap: 10px; }

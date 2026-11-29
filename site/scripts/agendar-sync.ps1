@@ -1,48 +1,52 @@
-# Cria no Agendador de Tarefas do Windows (pasta \Farmacia\) as tarefas que mantem o site atualizado:
-#   Sync estoque   a cada 30 min, das 07:30 as 22:00   (so quantidade em estoque)
-#   Sync completo  todo dia as 22:30                    (precos, produtos novos; republica o site se mudou)
+# Cria no Agendador de Tarefas do Windows (pasta \Farmacia\) a tarefa que mantem o site atualizado:
+#   Sync automatico   a cada 2 min pergunta ao banco o que fazer (decidir_sync):
+#                     - alguem apertou "Sincronizar" no painel  -> sync completo;
+#                     - horarios da aba Configuracoes do painel -> estoque (ex.: a cada 2 h) e completo (1x por dia).
+#                     Sem nada a fazer, sai na hora. Mudar os horarios no painel vale sem mexer aqui.
 # Uso (na raiz do projeto, no PC da farmacia, com o usuario que vai ficar logado):
 #   powershell -ExecutionPolicy Bypass -File .\site\scripts\agendar-sync.ps1            # cria ou atualiza
 #   powershell -ExecutionPolicy Bypass -File .\site\scripts\agendar-sync.ps1 -Listar    # mostra a situacao
-#   powershell -ExecutionPolicy Bypass -File .\site\scripts\agendar-sync.ps1 -Remover   # apaga as tarefas
-# Antes, uma vez: run-sync-erp.ps1 -GuardarSenha (as tarefas nao perguntam a senha do ERP).
-# As tarefas rodam com o usuario logado, sem janela. Para ver ou mudar horarios: taskschd.msc > Farmacia.
+#   powershell -ExecutionPolicy Bypass -File .\site\scripts\agendar-sync.ps1 -Remover   # apaga a tarefa
+# Antes, uma vez: run-sync-erp.ps1 -GuardarSenha (a tarefa nao pergunta a senha do ERP).
+# A tarefa roda com o usuario logado, sem janela. Para ver: taskschd.msc > Farmacia.
 param(
   [switch]$Listar,
-  [switch]$Remover,
-  [int]$IntervaloEstoqueMin = 30,
-  [string]$InicioEstoque = "07:30",
-  [string]$FimEstoque = "22:00",
-  [string]$HoraCompleto = "22:30"
+  [switch]$Remover
 )
 $ErrorActionPreference = "Stop"
 $pasta = "\Farmacia\"
-$tarefas = @("Sync estoque", "Sync completo")
+$tarefa = "Sync automatico"
+$antigas = @("Sync estoque", "Sync completo", "Sync sob demanda")   # versoes anteriores, substituidas por esta
 $vbs = Join-Path $PSScriptRoot "run-oculto.vbs"
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $pastaLogs = Join-Path $env:LOCALAPPDATA "FarmaciaSync\logs"
 
 function Mostrar {
-  $achou = $false
-  foreach ($nome in $tarefas) {
-    $t = Get-ScheduledTask -TaskPath $pasta -TaskName $nome -ErrorAction SilentlyContinue
-    if (-not $t) { Write-Host ("  {0,-14} nao existe" -f $nome); continue }
-    $achou = $true
-    $i = $t | Get-ScheduledTaskInfo
-    $res = if ($i.LastTaskResult -eq 0) { "ok" } elseif ($i.LastTaskResult -eq 267011) { "ainda nao rodou" } else { "ERRO (codigo $($i.LastTaskResult))" }
-    Write-Host ("  {0,-14} {1,-9} ultima: {2:dd/MM HH:mm} ({3})  proxima: {4:dd/MM HH:mm}" -f $nome, $t.State, $i.LastRunTime, $res, $i.NextRunTime)
+  $t = Get-ScheduledTask -TaskPath $pasta -TaskName $tarefa -ErrorAction SilentlyContinue
+  if (-not $t) { Write-Host "  $tarefa nao existe"; return }
+  $i = $t | Get-ScheduledTaskInfo
+  $res = if ($i.LastTaskResult -eq 0) { "ok" } elseif ($i.LastTaskResult -eq 267011) { "ainda nao rodou" } else { "ERRO (codigo $($i.LastTaskResult))" }
+  Write-Host ("  {0}  {1}  ultima verificacao: {2:dd/MM HH:mm} ({3})  proxima: {4:dd/MM HH:mm}" -f $tarefa, $t.State, $i.LastRunTime, $res, $i.NextRunTime)
+  Write-Host "  Horarios: painel do site > Configuracoes. Ultimas sincronizacoes: painel > Produtos ou Configuracoes."
+  Write-Host "  Logs: $pastaLogs"
+}
+
+function RemoverAntigas {
+  foreach ($nome in $antigas) {
+    if (Get-ScheduledTask -TaskPath $pasta -TaskName $nome -ErrorAction SilentlyContinue) {
+      Unregister-ScheduledTask -TaskPath $pasta -TaskName $nome -Confirm:$false
+      Write-Host "Removida a tarefa antiga: $nome"
+    }
   }
-  if ($achou) { Write-Host "  Logs: $pastaLogs" }
 }
 
 if ($Listar) { Mostrar; exit 0 }
 
 if ($Remover) {
-  foreach ($nome in $tarefas) {
-    if (Get-ScheduledTask -TaskPath $pasta -TaskName $nome -ErrorAction SilentlyContinue) {
-      Unregister-ScheduledTask -TaskPath $pasta -TaskName $nome -Confirm:$false
-      Write-Host "Removida: $nome"
-    }
+  RemoverAntigas
+  if (Get-ScheduledTask -TaskPath $pasta -TaskName $tarefa -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskPath $pasta -TaskName $tarefa -Confirm:$false
+    Write-Host "Removida: $tarefa"
   }
   exit 0
 }
@@ -58,33 +62,26 @@ if (-not (Test-Path "C:\Keys\erp-senha.dpapi")) {
 if (-not (Test-Path "C:\Keys\github-dispatch-token.txt")) { Write-Warning "Sem C:\Keys\github-dispatch-token.txt: o sync nao vai avisar o site quando o catalogo mudar (ele ainda se atualiza todo dia as 03:30)." }
 if (-not (Test-Path "C:\Keys\healthchecks.json")) { Write-Warning "Sem C:\Keys\healthchecks.json: as execucoes nao serao avisadas ao healthchecks.io." }
 
+RemoverAntigas
+
 $usuario = "$env:USERDOMAIN\$env:USERNAME"
 $principal = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
-# Se o PC estava desligado na hora, roda assim que ligar; nunca duas ao mesmo tempo; mata se travar
-$config = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
-  -ExecutionTimeLimit (New-TimeSpan -Minutes 20) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+# Nunca duas ao mesmo tempo; mata se travar
+$config = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 20) `
+  -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$acao = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" -Argument ('"{0}" automatico' -f $vbs) -WorkingDirectory $raiz
 
-function Acao([string]$modo) {
-  New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" -Argument ('"{0}" {1}' -f $vbs, $modo) -WorkingDirectory $raiz
-}
+# A cada 2 minutos, o dia todo (e também logo que o usuario entra no Windows)
+$hoje = [datetime]::Today
+$gatilho = New-ScheduledTaskTrigger -Daily -At $hoje
+$rep = New-ScheduledTaskTrigger -Once -At $hoje -RepetitionInterval (New-TimeSpan -Minutes 2) -RepetitionDuration (New-TimeSpan -Hours 23 -Minutes 59)
+$gatilho.Repetition = $rep.Repetition
+$aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
 
-# Estoque: todo dia, repetindo a cada N minutos entre o inicio e o fim
-$ini = [datetime]::ParseExact($InicioEstoque, "HH:mm", $null)
-$fim = [datetime]::ParseExact($FimEstoque, "HH:mm", $null)
-if ($fim -le $ini) { Write-Error "FimEstoque precisa ser depois de InicioEstoque."; exit 1 }
-$gEstoque = New-ScheduledTaskTrigger -Daily -At $ini
-$rep = New-ScheduledTaskTrigger -Once -At $ini -RepetitionInterval (New-TimeSpan -Minutes $IntervaloEstoqueMin) -RepetitionDuration ($fim - $ini)
-$gEstoque.Repetition = $rep.Repetition
-Register-ScheduledTask -TaskPath $pasta -TaskName "Sync estoque" -Action (Acao "estoque") -Trigger $gEstoque -Principal $principal -Settings $config `
-  -Description "Farmacia Sao Benedito: copia o estoque do ERP para o site (Supabase). Script: site\scripts\run-sync-erp.ps1 -Modo estoque -Agendado" -Force | Out-Null
+Register-ScheduledTask -TaskPath $pasta -TaskName $tarefa -Action $acao -Trigger @($gatilho, $aoEntrar) -Principal $principal -Settings $config `
+  -Description "Farmacia Sao Benedito: a cada 2 min pergunta ao site se ha sincronizacao a fazer (botao do painel ou horarios da aba Configuracoes). Script: site\scripts\run-sync-erp.ps1 -Automatico" -Force | Out-Null
 
-# Completo: uma vez por dia, depois que a loja fecha
-$gCompleto = New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($HoraCompleto, "HH:mm", $null))
-Register-ScheduledTask -TaskPath $pasta -TaskName "Sync completo" -Action (Acao "completo") -Trigger $gCompleto -Principal $principal -Settings $config `
-  -Description "Farmacia Sao Benedito: sincroniza precos e produtos do ERP com o site e republica o site se algo mudou. Script: site\scripts\run-sync-erp.ps1 -Modo completo -Agendado" -Force | Out-Null
-
-Write-Host "Tarefas criadas para o usuario $usuario (rodam enquanto ele estiver logado):"
+Write-Host "Tarefa criada para o usuario $usuario (roda enquanto ele estiver logado):"
 Mostrar
 Write-Host ""
-Write-Host "Para testar agora:  Start-ScheduledTask -TaskPath '$pasta' -TaskName 'Sync estoque'"
-Write-Host "Para acompanhar:    agendar-sync.ps1 -Listar   ou   taskschd.msc > Farmacia"
+Write-Host "Para testar agora:  Start-ScheduledTask -TaskPath '$pasta' -TaskName '$tarefa'"

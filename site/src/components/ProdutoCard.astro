@@ -29,7 +29,7 @@ const desconto = temDesconto(p);
       <button type="button" data-qtd-passo="1" aria-label="Aumentar quantidade">+</button>
     </div>
     <button type="button" class="btn btn--primario card__add" data-add-carrinho
-            data-produto={JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, estoque: p.estoque, tipo_venda: p.tipo_venda })}>
+            data-produto={JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, estoque: p.estoque, tipo_venda: p.tipo_venda, foto: p.fotos[0] ?? null })}>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><path d="M14 2v6M11 5h6"/></svg>
       <span class="card__add-txt">Adicionar</span>
     </button>

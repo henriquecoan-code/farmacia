@@ -77,7 +77,7 @@ graph TB
 ### lib/
 | Arquivo | Papel |
 |---|---|
-| `catalogo.ts` | **Só build.** `carregarProdutos()` (memoizado). Lê `produtos_publicos` via REST, só com o header `apikey`, porque a chave `sb_publishable_` não é JWT. Pagina com `Range` de 1000 em 1000. Sem `.env`, usa `../data/products.json` com os filtros de `config/product-filters.json`. `ligarFotos` liga `public/produtos/<EAN>.webp` pelo EAN. Também tem `destaquesHome` (só MIP), `temDesconto` e `percentualDesconto`. |
+| `catalogo.ts` | **Só build.** `carregarProdutos()` (memoizado). Lê `produtos_publicos` via REST, só com o header `apikey`, porque a chave `sb_publishable_` não é JWT. Pagina com `Range` de 1000 em 1000. Sem `.env`, usa `../data/products.json` com os filtros de `config/product-filters.json`. `ligarFotos` usa as fotos cadastradas no painel (várias, em ordem) ou, sem nenhuma, liga `public/produtos/<EAN>.webp` pelo EAN; no fim passa tudo por `urlFoto` (`lib/url.ts`), que completa `produtos/…` com o endereço do site. Também tem `destaquesHome` (só MIP), `temDesconto` e `percentualDesconto`. |
 | `secoes.ts` | Sem dependência de Node, serve também ao navegador. `SECOES` (slug, nome, categorias, cor), `MENU_SECAO` (nome curto e ícone SVG), `NOME_TIPO`, `NOME_CATEGORIA`, `secaoDaCategoria`, `brl`, `dividirNome`. |
 | `supabase.ts` | Cliente (PKCE, sessão persistida), ou `null` sem `.env`. |
 | `url.ts` | `u(path)` respeita o `BASE_PATH`; também `urlProduto` e `urlSecao(slug, n)`. |
@@ -167,6 +167,45 @@ sequenceDiagram
 
 ---
 
+## Conferência: alterar itens do pedido (painel)
+
+- Em `/admin/pedido/`, cada item mostra a miniatura e, ao lado do código, o botão de troca (setas opostas). Ele só aparece enquanto o pedido está `aguardando_pagamento`, `pago` ou `separando`.
+- **O botão abre a janela "Alterar item":**
+  - trocar por outro produto: busca por nome, código ou EAN na tabela `produtos`; não exige estoque, porque o do site pode estar errado;
+  - mudar a quantidade;
+  - tirar o item;
+  - registrar o motivo.
+- **RPC `admin_alterar_item`** (migration `0009_alterar_itens.sql`):
+  - recalcula subtotal, total e `tem_prescricao` no banco;
+  - grava cada mudança em `pedido_alteracoes`, que a equipe e o dono do pedido podem ler;
+  - **pedido pago online:** o novo total não pode passar do valor pago (`total_acima_do_pago`); se diminuir, a diferença é estornada no painel do Mercado Pago.
+- **Aviso ao cliente:**
+  - depois de salvar, a janela pergunta se quer enviar a alteração. É **opcional**, porque às vezes ela já foi combinada.
+  - a mensagem é editável e pergunta se o cliente aceita; sai pelo WhatsApp (`wa.me`) ou pode ser copiada;
+  - o botão "Avisar o cliente", na seção de alterações, manda todas de uma vez.
+- **Carrinho:** cada item guarda `foto` (a principal), vinda do botão Adicionar (`ProdutoCard`, `card-html.ts` e página do produto). Itens antigos ganham a foto na revalidação (`carrinho-revalidar.ts`).
+
+## Pagamento online (Mercado Pago: cartão e Pix)
+
+- **Fluxo:**
+  1. No checkout, o cliente escolhe "Cartão de crédito ou débito" ou "Pix"; `criar_pedido` cria o pedido `aguardando_pagamento`.
+  2. A página `/conta/pedido/` mostra o **Payment Brick** do Mercado Pago (`src/scripts/pagamento-mp.ts`). O número do cartão é digitado no componente do Mercado Pago e vira um token.
+  3. O Brick envia o `formData` para a Edge Function **`mp-pagar`** (`supabase/functions/mp-pagar`), com a sessão do cliente. Ela lê o pedido pelo RLS, confere as parcelas com `parcelas_permitidas(total)`, cobra `POST /v1/payments` com o **total do banco** e `X-Idempotency-Key`, e grava o resultado com `registrar_pagamento_mp` (só service_role).
+  4. Pix: a página mostra o QR e o "copia e cola" (válidos por 30 min) e consulta o pedido a cada 5 s até ficar `pago`.
+  5. A Edge Function **`mp-webhook`** recebe os avisos do Mercado Pago, confere a assinatura `x-signature` (`MP_WEBHOOK_SECRET`), relê o pagamento na API e chama `registrar_pagamento_mp`. Todo aviso fica em `pagamentos_eventos`.
+- **Regras** (migration `0008_mercadopago.sql`):
+  - **Parcelas:** até 6x sem juros, parcela mínima de R$ 30 (`config_loja`). O "sem juros" também precisa estar configurado no painel do Mercado Pago.
+  - **Quando vira `pago`:** só com `status=approved` **e** valor igual ao total.
+  - **Pagamentos atrasados:** um aviso atrasado de pagamento antigo não desfaz um aprovado.
+  - **Cancelamento:** o cliente não cancela pedido com pagamento aprovado ou em análise.
+- **Painel:**
+  - Pedido online sem pagamento não oferece "Iniciar separação", só "Marcar como pago (recebido por fora)" e cancelar. O FarmaRotina segue a mesma regra.
+  - `admin/pedido` mostra o nº e a situação no Mercado Pago, e alerta quando houver pagamento aprovado em pedido cancelado ou estorno.
+- **Regras puras** em `supabase/functions/_shared/mercadopago.ts`, testadas em `supabase/tests/mercadopago.test.mjs` (o Node lê o .ts direto). Nada de "parameter properties" de TypeScript nesse arquivo, porque o Node não as aceita.
+- **Configuração:**
+  - Chave **pública** (`PUBLIC_MP_PUBLIC_KEY`) em `site/.env` e na variável `MP_PUBLIC_KEY` do GitHub (Actions → Variables). Sem ela, o checkout mostra "Em breve".
+  - Segredos das funções: `run-funcoes.ps1` grava `MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`, `SB_SECRET_KEY` e `SB_PUBLISHABLE_KEY` com a CLI do Supabase e publica as duas funções com `--no-verify-jwt` (`mp-pagar` confere o login com `getUser`).
+
 ## Pipelines ERP → site
 
 ### Regras comuns
@@ -192,8 +231,20 @@ sequenceDiagram
 ### Sync agendado (PC da farmácia)
 - **Senha do ERP:** `run-sync-erp.ps1 -GuardarSenha` grava `C:\Keys\erp-senha.dpapi`, cifrada pelo Windows (DPAPI). Só o mesmo usuário, no mesmo computador, consegue ler. Sem `-Agendado`, o runner ainda pergunta a senha se o arquivo não existir.
 - **`agendar-sync.ps1`** cria as tarefas na pasta `\Farmacia\` do Agendador de Tarefas (`-Listar` mostra a situação, `-Remover` apaga):
-  - **Sync estoque:** a cada 30 min, das 07:30 às 22:00;
-  - **Sync completo:** todo dia às 22:30 (republica o site se o catálogo mudou).
+  - **Uma tarefa só, "Sync automatico"**, a cada 2 min e ao entrar no Windows. Ela roda `run-sync-erp.ps1 -Automatico`, que chama `sync-decidir.mjs` → `decidir_sync()` (migration `0011_config_sync.sql`) e roda o que o banco mandar. Sem nada a fazer, sai em silêncio, sem log.
+  - **Decisão de `decidir_sync()`**, nesta ordem:
+    1. o botão **Sincronizar** foi apertado → completo, origem `manual`;
+    2. passou do horário do completo de hoje e ele não rodou → completo (se o PC estava desligado, roda quando ligar, no mesmo dia);
+    3. está dentro da janela do estoque e a última sincronização é mais velha que o intervalo → estoque.
+  - **Horários:** ficam em `config_sync` e são editados na aba **Configurações** do painel (`/admin/configuracoes/`, só administradores; RPC `admin_salvar_config_sync`). Padrão: estoque a cada 2 h, das 07:30 às 22:00; completo 1x por dia às 22:30. Fuso de Brasília.
+  - A aba Configurações também lista as últimas 15 execuções.
+  - **Alerta de atraso na aba Produtos:** dentro da janela do estoque, avisa depois de 2 intervalos + 30 min sem sincronizar; fora dela, depois de 26 h.
+  - `agendar-sync.ps1` apaga as tarefas antigas ("Sync estoque", "Sync completo", "Sync sob demanda").
+- **Registro (migration `0010_sincronizacao.sql`):**
+  - cada execução fica em `sync_execucoes` (modo, origem, início e fim, contagens, erro, se disparou o site);
+  - o botão **Sincronizar** da aba Produtos do painel chama `pedir_sincronizacao()`, que grava em `sync_pedidos` sem duplicar pedidos pendentes;
+  - a aba mostra a última sincronização e alerta se a completa passar de 3 h sem rodar;
+  - `sync-erp.mjs` segura um advisory lock (`727001`) para duas sincronizações não rodarem juntas; a que chega depois é pulada, e o pedido do botão volta para a fila.
 - As tarefas chamam `wscript run-oculto.vbs <modo>`, que roda `run-sync-erp.ps1 -Modo <modo> -Agendado` sem janela e devolve o código de saída. Rodam com o usuário logado (por causa da senha cifrada) e recuperam a execução perdida se o PC estava desligado.
 - **Log:** `%LOCALAPPDATA%\FarmaciaSync\logs\sync-<modo>-AAAA-MM.log`.
 - **Monitoramento (healthchecks.io):** com `C:\Keys\healthchecks.json` (`{ "sync-estoque": "https://hc-ping.com/…", "sync-completo": "…" }`), cada execução agendada avisa o início, o sucesso ou a falha, com as últimas linhas do log. O workflow `site.yml` avisa pela URL do secret `HEALTHCHECK_SITE`. Sem o arquivo ou o secret, nada é avisado.
@@ -208,7 +259,13 @@ sequenceDiagram
    - gera um quadrado de 800px em WebP;
    - grava `site/public/produtos/<EAN>.webp`.
 4. Fotos sem par vão para `fotos-entrada/revisar/` com o motivo registrado em `LEIA-ME.txt`.
-5. No build, `ligarFotos` associa a foto pelo EAN. Uma foto cadastrada no admin tem prioridade.
+5. No build, `ligarFotos` associa a foto pelo EAN. As fotos cadastradas no admin têm prioridade.
+
+### Várias fotos por produto (painel)
+- Em `/admin/produtos/`, a coluna **Foto** mostra a miniatura (a foto do painel ou, sem ela, a da farmácia pelo EAN; o número indica quantas há). Clicar abre a janela de fotos: ver, adicionar (até 8), tornar principal, mover e remover.
+- A lista fica em `produtos.fotos` (text[]), na ordem do site: a 1ª é a principal (cards, busca, JSON-LD); a página do produto mostra miniaturas das outras.
+- Cada item é uma URL https do Storage (bucket `fotos`, enviada pelo painel) ou `produtos/<EAN>.webp` (foto da farmácia que entrou na lista ao salvar). A migration `0007_varias_fotos.sql` valida esse formato e o limite de 8 em `admin_atualizar_produto` (`fotos_invalidas`).
+- Fotos do Storage que saem da lista, ou que foram enviadas e não salvas, são apagadas do bucket. Lista vazia faz o site voltar à foto da farmácia.
 - A skill `.claude/skills/fotos-produtos` orienta como diagnosticar quando uma foto não aparece.
 
 ---
@@ -261,6 +318,7 @@ sequenceDiagram
 | Nova regra de pedido ou erro do banco | Nova migration `000N_*.sql` (+ teste em `db.test.mjs`) e uma linha em `mensagemErro()` |
 | Aplicar migrations | `.\site\scripts\run-aplicar-migrations.ps1` |
 | Agendar o sync no PC da farmácia | `run-sync-erp.ps1 -GuardarSenha` (uma vez) e `.\site\scripts\agendar-sync.ps1`; conferir com `-Listar` |
+| Publicar as funções do pagamento | `.\site\scripts\run-funcoes.ps1` (segredos em `C:\Keys`; `-SoFuncoes` só republica o código) |
 | Sincronizar o ERP | `.\site\scripts\run-sync-erp.ps1 [-Modo estoque] [-DryRun]` (com VPN) |
 | Regras de bloqueio de produto | `config/product-filters.json` |
 | Fotos | Enviar para `fotos-entrada/` (Action) ou rodar `node scripts/fotos-produtos.mjs` dentro de `site/` |

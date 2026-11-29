@@ -3,6 +3,7 @@
 // (exportação antiga do site) como exemplo, para desenvolver o visual.
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { urlFoto } from './url';
 // regras compartilhadas com o sync do ERP (módulo JS)
 import { carregarFiltros, motivosBloqueio } from '../../scripts/lib/produtos-erp.mjs';
 
@@ -78,25 +79,28 @@ function doExemplo(): Produto[] {
 
 // Fotos tiradas na farmácia (scripts/fotos-produtos.mjs): public/produtos/<EAN>.webp.
 // Produto sem foto cadastrada no admin ganha a foto cujo EAN bate com um dos códigos dele (cadcdbar).
-const normalizarEan = (s: string) => s.replace(/\D/g, '').replace(/^0+/, '');
-function fotosPorEan(): Map<string, string> {
+// Fotos cadastradas no painel (/admin/produtos/) têm prioridade e podem ser várias, em ordem (a 1ª é a
+// principal). Itens "produtos/<EAN>.webp" são fotos da farmácia escolhidas no painel (ver urlFoto).
+export const normalizarEan = (s: string) => s.replace(/\D/g, '').replace(/^0+/, '');
+/** EAN (sem zeros à esquerda) -> "produtos/<arquivo>.webp" das fotos tiradas na farmácia. */
+export function fotosPorEan(): Map<string, string> {
   const mapa = new Map<string, string>();
   let arquivos: string[] = [];
   try { arquivos = readdirSync(resolve(process.cwd(), 'public/produtos')); } catch { return mapa; }
-  const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   for (const a of arquivos) {
     const m = /^(\d+)\.webp$/i.exec(a);
-    if (m) mapa.set(normalizarEan(m[1]), `${base}/produtos/${a}`);
+    if (m) mapa.set(normalizarEan(m[1]), `produtos/${a}`);
   }
   return mapa;
 }
 function ligarFotos(lista: Produto[]): Produto[] {
   const fotos = fotosPorEan();
-  if (!fotos.size) return lista;
   for (const p of lista) {
-    if (p.fotos?.length || !p.ean) continue;
-    const foto = p.ean.split(',').map(normalizarEan).map((e) => fotos.get(e)).find(Boolean);
-    if (foto) p.fotos = [foto];
+    if (!p.fotos?.length && p.ean) {
+      const foto = p.ean.split(',').map(normalizarEan).map((e) => fotos.get(e)).find(Boolean);
+      if (foto) p.fotos = [foto];
+    }
+    p.fotos = (p.fotos ?? []).map(urlFoto);
   }
   return lista;
 }

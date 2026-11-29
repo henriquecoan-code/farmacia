@@ -1,0 +1,180 @@
+---
+import Admin from '../../layouts/Admin.astro';
+---
+<Admin title="Configurações" ativo="configuracoes">
+  <div class="adm-cab">
+    <h1>Configurações</h1>
+    <p class="nota">Ajustes do funcionamento da loja. Só administradores podem salvar.</p>
+  </div>
+
+  <section class="painel">
+    <h2>Sincronização com o sistema da farmácia</h2>
+    <p class="nota">O computador da farmácia confere a cada 2 minutos se está na hora de sincronizar. O que for salvo aqui vale
+      na próxima conferência, sem mexer naquele computador.</p>
+
+    <form class="cfg" data-form-sync>
+      <fieldset>
+        <legend>Estoque</legend>
+        <label class="check"><input type="checkbox" name="estoque_ativo" /> <span>Atualizar o estoque automaticamente</span></label>
+        <div class="linha">
+          <label class="campo"><span>A cada</span>
+            <select name="estoque_intervalo_min">
+              <option value="30">30 minutos</option>
+              <option value="60">1 hora</option>
+              <option value="120">2 horas</option>
+              <option value="180">3 horas</option>
+              <option value="240">4 horas</option>
+              <option value="360">6 horas</option>
+              <option value="720">12 horas</option>
+            </select>
+          </label>
+          <label class="campo"><span>Das</span><input type="time" name="estoque_inicio" required /></label>
+          <label class="campo"><span>Às</span><input type="time" name="estoque_fim" required /></label>
+        </div>
+        <p class="nota">Só a quantidade em estoque. Mais frequente = estoque do site mais certo, mas mais consultas ao sistema da farmácia.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sincronização completa</legend>
+        <label class="check"><input type="checkbox" name="completo_ativo" /> <span>Fazer a sincronização completa uma vez por dia</span></label>
+        <div class="linha">
+          <label class="campo"><span>Horário</span><input type="time" name="completo_hora" required /></label>
+        </div>
+        <p class="nota">Preços, produtos novos e saídas, além do estoque. Se o site mudar, ele é republicado em seguida.
+          Se o computador estiver desligado no horário, ela roda assim que ele ligar, no mesmo dia.</p>
+      </fieldset>
+
+      <p class="msg" data-msg-sync hidden></p>
+      <div class="acoes">
+        <button type="submit" class="btn btn--primario" data-salvar-sync>Salvar horários</button>
+        <span class="nota" data-alterado-sync></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="painel">
+    <div class="cab-hist">
+      <h2>Últimas sincronizações</h2>
+      <button type="button" class="btn btn--secundario btn--peq" data-atualizar-hist>Atualizar</button>
+    </div>
+    <div class="tabela-rolagem">
+      <table class="tabela">
+        <thead><tr><th>Início</th><th>Tipo</th><th>Origem</th><th>Duração</th><th>Resultado</th><th>Site</th></tr></thead>
+        <tbody data-hist><tr><td colspan="6">Carregando…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <script>
+    import { exigirEquipe } from '../../scripts/admin';
+    import { cliente, esc, dataHora, mensagemErro } from '../../scripts/sessao';
+
+    await exigirEquipe();
+    const sb = cliente();
+    const form = document.querySelector<HTMLFormElement>('[data-form-sync]')!;
+    const msg = document.querySelector<HTMLElement>('[data-msg-sync]')!;
+    const mostrar = (t: string, ok = false) => { msg.textContent = t; msg.hidden = !t; msg.className = `msg ${ok ? 'msg--ok' : 'msg--erro'}`; };
+    const hhmm = (t: string | null) => String(t ?? '').slice(0, 5);
+    const campo = <T extends HTMLElement = HTMLInputElement>(n: string) => form.elements.namedItem(n) as unknown as T;
+
+    function preencher(c: any) {
+      campo('estoque_ativo').checked = c.estoque_ativo;
+      const sel = campo<HTMLSelectElement>('estoque_intervalo_min');
+      if (![...sel.options].some((o) => o.value === String(c.estoque_intervalo_min))) {
+        sel.add(new Option(`${c.estoque_intervalo_min} minutos`, String(c.estoque_intervalo_min)));
+      }
+      sel.value = String(c.estoque_intervalo_min);
+      campo('estoque_inicio').value = hhmm(c.estoque_inicio);
+      campo('estoque_fim').value = hhmm(c.estoque_fim);
+      campo('completo_ativo').checked = c.completo_ativo;
+      campo('completo_hora').value = hhmm(c.completo_hora);
+      document.querySelector('[data-alterado-sync]')!.textContent = c.atualizado_em ? `Alterado em ${dataHora(c.atualizado_em)}` : '';
+      atualizarEstado();
+    }
+    // Campos do estoque/completo desligados quando a opção está desmarcada
+    function atualizarEstado() {
+      for (const n of ['estoque_intervalo_min', 'estoque_inicio', 'estoque_fim']) campo(n).disabled = !campo('estoque_ativo').checked;
+      campo('completo_hora').disabled = !campo('completo_ativo').checked;
+    }
+    form.addEventListener('change', atualizarEstado);
+
+    async function carregarConfig() {
+      const [{ data, error }, { data: admin }] = await Promise.all([
+        sb.from('config_sync').select('*').maybeSingle(),
+        sb.rpc('is_admin'),
+      ]);
+      if (error || !data) { mostrar(error ? `${mensagemErro(error)} (a migration 0011 foi aplicada?)` : 'Configuração não encontrada.'); return; }
+      preencher(data);
+      if (admin !== true) {
+        form.querySelectorAll('input, select, button').forEach((el) => ((el as HTMLInputElement).disabled = true));
+        mostrar('Só administradores podem alterar os horários.');
+      }
+    }
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (campo('estoque_fim').value <= campo('estoque_inicio').value) { mostrar('O horário final do estoque precisa ser depois do inicial.'); return; }
+      const b = document.querySelector<HTMLButtonElement>('[data-salvar-sync]')!;
+      b.disabled = true;
+      const dados = {
+        estoque_ativo: campo('estoque_ativo').checked,
+        estoque_intervalo_min: Number(campo<HTMLSelectElement>('estoque_intervalo_min').value),
+        estoque_inicio: campo('estoque_inicio').value,
+        estoque_fim: campo('estoque_fim').value,
+        completo_ativo: campo('completo_ativo').checked,
+        completo_hora: campo('completo_hora').value,
+      };
+      const { data, error } = await sb.rpc('admin_salvar_config_sync', { p: dados });
+      b.disabled = false;
+      if (error) {
+        mostrar(/config_sync_invalida/.test(error.message) ? 'Horários inválidos. Confira os campos.' : mensagemErro(error));
+        return;
+      }
+      preencher(data);
+      mostrar('Horários salvos. Valem na próxima conferência do computador da farmácia (até 2 minutos).', true);
+    });
+
+    // ---------- histórico
+    const ORIGEM: Record<string, string> = { agendado: 'Automática', manual: 'Botão do painel', terminal: 'Manual (computador)' };
+    async function carregarHistorico() {
+      const corpo = document.querySelector<HTMLElement>('[data-hist]')!;
+      const { data, error } = await sb.from('sync_execucoes').select('*').order('inicio', { ascending: false }).limit(15);
+      if (error) { corpo.innerHTML = `<tr><td colspan="6">${esc(mensagemErro(error))}</td></tr>`; return; }
+      if (!data?.length) { corpo.innerHTML = '<tr><td colspan="6">Nenhuma sincronização registrada ainda.</td></tr>'; return; }
+      corpo.innerHTML = data.map((e: any) => {
+        const dur = e.fim ? `${Math.max(1, Math.round((new Date(e.fim).getTime() - new Date(e.inicio).getTime()) / 1000))} s` : '—';
+        const res = e.ok === null ? '<span class="st st--and">em andamento</span>'
+          : e.ok ? `<span class="st st--ok">ok</span> ${esc([e.novos && `${e.novos} novo(s)`, e.alterados && `${e.alterados} alterado(s)`, e.zerados && `${e.zerados} sem estoque`].filter(Boolean).join(', ') || 'nada mudou')}`
+            : `<span class="st st--erro">erro</span> <small>${esc(e.erro ?? '')}</small>`;
+        return `<tr><td>${dataHora(e.inicio)}</td><td>${e.modo === 'completo' ? 'Completa' : 'Estoque'}</td><td>${esc(ORIGEM[e.origem] ?? e.origem)}</td>
+          <td>${dur}</td><td>${res}</td><td>${e.site_disparado ? 'republicado' : '—'}</td></tr>`;
+      }).join('');
+    }
+    document.querySelector('[data-atualizar-hist]')!.addEventListener('click', carregarHistorico);
+
+    await Promise.all([carregarConfig(), carregarHistorico()]);
+  </script>
+</Admin>
+
+<style>
+  .adm-cab { align-items: flex-start; flex-direction: column; gap: 2px; }
+  .nota { color: var(--texto-3); font-size: .85rem; margin: 0; }
+  .painel { margin-top: 12px; }
+  .painel h2 { margin: 0 0 4px; font-size: 1.05rem; }
+  .cfg { display: grid; gap: 14px; margin-top: 12px; max-width: 640px; }
+  fieldset { border: 1px solid var(--borda); border-radius: 12px; padding: 12px 14px; display: grid; gap: 10px; margin: 0; }
+  legend { font-weight: 800; padding: 0 6px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: .92rem; cursor: pointer; }
+  .check input { width: 18px; height: 18px; accent-color: var(--azul); }
+  .linha { display: flex; gap: 12px; flex-wrap: wrap; }
+  .campo { display: grid; gap: 4px; font-size: .82rem; color: var(--texto-2); }
+  .campo input, .campo select { height: 38px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 10px; font: inherit; font-size: 16px; background: #fff; min-width: 130px; }
+  .campo :disabled { background: var(--fundo); color: var(--texto-3); }
+  .acoes { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .cab-hist { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  :global(.btn--peq) { min-height: 32px; padding: 0 10px; font-size: .8rem; white-space: nowrap; }
+  :global(.st) { font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; }
+  :global(.st--ok) { background: var(--verde-claro); color: var(--verde); }
+  :global(.st--erro) { background: var(--vermelho-claro); color: var(--vermelho); }
+  :global(.st--and) { background: var(--ambar-claro); color: var(--ambar); }
+</style>

@@ -8,6 +8,8 @@ export interface ItemCarrinho {
   preco: number;
   estoque: number;
   tipo_venda: 'mip' | 'prescricao';
+  /** foto principal (URL completa), para a miniatura do carrinho */
+  foto?: string | null;
   quantidade: number;
   selecionado: boolean;
   /** preço antes da última revalidação, quando mudou (mostra "era R$ X") */

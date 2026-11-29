@@ -42,7 +42,7 @@ const jsonld = [
     sku: String(p.cod_red),
     ...(p.ean ? { gtin13: p.ean } : {}),
     ...(p.laboratorio ? { brand: { '@type': 'Brand', name: p.laboratorio } } : {}),
-    ...(p.fotos[0] ? { image: p.fotos[0] } : {}),
+    ...(p.fotos.length ? { image: p.fotos.map((f) => new URL(f, Astro.site).href) } : {}),
     description: p.descricao || descricao,
     category: NOME_CATEGORIA[p.categoria] ?? secao.nome,
     offers: {
@@ -67,7 +67,7 @@ const jsonld = [
 // dados que a busca usa para montar o card (src/scripts/card-html.ts)
 const metaBusca = JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, preco_maximo: p.preco_maximo,
   estoque: p.estoque, tipo_venda: p.tipo_venda, laboratorio: p.laboratorio, categoria: p.categoria, foto: p.fotos[0] ?? null });
-const dadosCarrinho = JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, estoque: p.estoque, tipo_venda: p.tipo_venda });
+const dadosCarrinho = JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p.nome, preco: p.preco, estoque: p.estoque, tipo_venda: p.tipo_venda, foto: p.fotos[0] ?? null });
 ---
 <Base title={p.nome} description={descricao} jsonld={jsonld}>
   <nav class="migalhas" aria-label="Você está em">
@@ -75,8 +75,18 @@ const dadosCarrinho = JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p
   </nav>
 
   <article class="produto" data-pagefind-body data-cod-red={p.cod_red}>
-    <div class="produto__img">
+    <div class="produto__img" data-galeria>
       <ProdutoImagem produto={p} grande eager />
+      {p.fotos.length > 1 && (
+        <ul class="galeria" aria-label="Mais fotos do produto">
+          {p.fotos.map((f, i) => (
+            <li><button type="button" class:list={['galeria__mini', { 'galeria__mini--sel': i === 0 }]} data-foto={f}
+                        aria-label={`Ver foto ${i + 1} de ${p.fotos.length}`} aria-pressed={i === 0 ? 'true' : 'false'}>
+              <img src={f} alt="" width="56" height="56" loading="lazy" decoding="async" />
+            </button></li>
+          ))}
+        </ul>
+      )}
     </div>
 
     <div class="produto__info">
@@ -140,6 +150,19 @@ const dadosCarrinho = JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p
   <script>
     import { atualizarAoVivo } from '../../scripts/ao-vivo';
     atualizarAoVivo();
+
+    // Galeria: a miniatura clicada vira a imagem principal
+    const galeria = document.querySelector<HTMLElement>('[data-galeria]');
+    galeria?.addEventListener('click', (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-foto]');
+      const principal = galeria.querySelector<HTMLImageElement>('img.foto');
+      if (!b || !principal) return;
+      principal.src = b.dataset.foto!;
+      galeria.querySelectorAll('[data-foto]').forEach((x) => {
+        x.classList.toggle('galeria__mini--sel', x === b);
+        x.setAttribute('aria-pressed', String(x === b));
+      });
+    });
   </script>
 </Base>
 
@@ -148,6 +171,10 @@ const dadosCarrinho = JSON.stringify({ cod_red: p.cod_red, slug: p.slug, nome: p
   @media (min-width: 860px) { .produto { grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 32px; align-items: center; } }
   .produto__img { background: #fff; border: 1px solid var(--borda); border-radius: 12px; padding: 8px; align-self: start; }
   @media (max-width: 859px) { .produto__img { max-width: 260px; width: 100%; margin: 0 auto; } }
+  .galeria { display: flex; gap: 6px; flex-wrap: wrap; list-style: none; margin: 8px 0 0; padding: 0; justify-content: center; }
+  .galeria__mini { width: 56px; height: 56px; padding: 2px; border: 2px solid var(--borda); border-radius: 8px; background: #fff; cursor: pointer; }
+  .galeria__mini img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .galeria__mini:hover, .galeria__mini--sel { border-color: var(--azul); }
   .produto__cat { margin: 0 0 2px; color: var(--azul); font-weight: 700; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; }
   .ficha { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 12px; font-size: .85rem; }
   .ficha dt { color: var(--texto-3); }

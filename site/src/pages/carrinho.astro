@@ -16,6 +16,9 @@ import { u } from '../lib/url';
   <template id="tpl-item">
     <article class="item">
       <input type="checkbox" class="item__sel" aria-label="Incluir no pedido" />
+      <a class="item__foto" tabindex="-1" aria-hidden="true">
+        <svg class="item__foto-vazia" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="7" y="2.5" width="10" height="4" rx="1"/><path d="M8 6.5h8l1 3v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-10z"/><path d="M12 12.5v5M9.5 15h5"/></svg>
+      </a>
       <div class="item__info">
         <a class="item__nome"></a>
         <span class="item__preco"></span>
@@ -65,6 +68,18 @@ import { u } from '../lib/url';
         const nome = el.querySelector<HTMLAnchorElement>('.item__nome')!;
         nome.textContent = it.nome;
         nome.href = `${base}/produto/${it.slug}/`;
+        const foto = el.querySelector<HTMLAnchorElement>('.item__foto')!;
+        foto.href = nome.href;
+        if (it.foto) {
+          const img = new Image(64, 64);
+          img.alt = '';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.src = it.foto;
+          img.onload = () => foto.classList.add('item__foto--ok');
+          img.onerror = () => img.remove(); // sem foto: fica o ícone
+          foto.appendChild(img);
+        }
         el.querySelector('.item__preco')!.textContent = `${brl(it.preco)} cada`;
         const q = el.querySelector<HTMLInputElement>('input[type=number]')!;
         q.value = String(it.quantidade);
@@ -115,12 +130,15 @@ import { u } from '../lib/url';
   .resumo__nota { margin: 0; font-size: .85rem; color: var(--texto-3); }
 </style>
 <style is:global>
-  .item { display: grid; grid-template-columns: auto 1fr auto auto auto; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px; }
+  .item { display: grid; grid-template-columns: auto 64px 1fr auto auto auto; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px; }
   .item--fora { opacity: .6; }
   .item--indisponivel > :not(.item__remover) { opacity: .45; }
   .item__aviso { font-size: .8rem; color: var(--ambar); }
   .item__aviso--erro { color: var(--vermelho); }
   .desativado { pointer-events: none; opacity: .5; }
+  .item__foto { width: 64px; height: 64px; border-radius: 10px; background: var(--fundo); border: 1px solid var(--borda); display: grid; place-items: center; overflow: hidden; position: relative; color: #94a3b8; }
+  .item__foto img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; padding: 4px; opacity: 0; transition: opacity .2s; }
+  .item__foto--ok img { opacity: 1; }
   .item__sel { width: 20px; height: 20px; accent-color: var(--azul); }
   .item__info { display: grid; gap: 2px; min-width: 0; }
   .item__nome { font-weight: 600; color: var(--texto); text-decoration: none; overflow-wrap: anywhere; }
@@ -132,11 +150,11 @@ import { u } from '../lib/url';
   .item__qtd input::-webkit-inner-spin-button { -webkit-appearance: none; }
   .item__remover { width: 38px; height: 38px; border-radius: 10px; border: 1px solid #fecaca; background: var(--vermelho-claro); color: var(--vermelho); cursor: pointer; display: grid; place-items: center; }
   @media (max-width: 600px) {
-    .item { grid-template-columns: auto 1fr auto; }
-    .item__info { grid-column: 2 / -1; }
-    .item__qtd { grid-column: 2; justify-self: start; }
-    .item__total { grid-column: 3; grid-row: 2; justify-self: end; }
-    .item__remover { grid-column: 3; grid-row: 1; }
-    .item__info { grid-column: 2; }
+    .item { grid-template-columns: auto 56px 1fr auto; }
+    .item__foto { width: 56px; height: 56px; grid-row: 1 / span 2; grid-column: 2; }
+    .item__info { grid-column: 3; }
+    .item__qtd { grid-column: 3; grid-row: 2; justify-self: start; }
+    .item__total { grid-column: 4; grid-row: 2; justify-self: end; }
+    .item__remover { grid-column: 4; grid-row: 1; }
   }
 </style>

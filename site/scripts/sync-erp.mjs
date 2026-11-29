@@ -96,21 +96,77 @@ function sslSupabase() {
 }
 
 async function dispararBuild(motivo) {
-  if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) { log('build do site: GITHUB_TOKEN/GITHUB_REPO não definidos, pulando.'); return; }
+  if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) { log('build do site: GITHUB_TOKEN/GITHUB_REPO não definidos, pulando.'); return false; }
   const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/dispatches`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'farmacia-sync-erp' },
     body: JSON.stringify({ event_type: 'catalogo-atualizado', client_payload: { motivo } }),
   });
   log(res.ok ? 'build do site disparado.' : `falha ao disparar build: HTTP ${res.status}`);
+  return res.ok;
+}
+
+// ------------------------------------------------------------------ registro das execuções (0010)
+// Conexão própria, aberta antes de ler o ERP: registra a execução em sync_execucoes (o painel mostra a
+// última), fecha os pedidos do botão "Sincronizar agora" e segura um lock para duas sincronizações
+// (ex.: a agendada e a do botão) não rodarem juntas. DRY_RUN e amostra não são registrados.
+const LOCK_SYNC = 727001;
+const ORIGEM = ['agendado', 'manual', 'terminal'].includes(env.SYNC_ORIGEM) ? env.SYNC_ORIGEM : 'terminal';
+const registrar = !DRY_RUN && !amostra;
+
+async function abrirRegistro() {
+  const reg = new pg.Client({ connectionString: env.SUPABASE_DB_URL, ssl: sslSupabase(), connectionTimeoutMillis: 15000 });
+  await reg.connect();
+  const { rows: [{ ok }] } = await reg.query('select pg_try_advisory_lock($1) as ok', [LOCK_SYNC]);
+  if (!ok) return { reg, ocupado: true, id: null };
+  if (!registrar) return { reg, ocupado: false, id: null };
+  const { rows: [{ id }] } = await reg.query(
+    'insert into public.sync_execucoes (modo, origem) values ($1, $2) returning id', [MODO, ORIGEM]);
+  return { reg, ocupado: false, id };
+}
+
+async function fecharRegistro(r, { ok, lidos = null, resultado = null, site = false, erro = null }) {
+  try {
+    if (r.id) {
+      await r.reg.query(`update public.sync_execucoes set fim = now(), ok = $2, lidos = $3, novos = $4,
+          alterados = $5, zerados = $6, site_disparado = $7, erro = $8 where id = $1`,
+        [r.id, ok, lidos, resultado?.novos ?? null, resultado?.alterados ?? null, resultado?.zerados ?? null, site,
+          erro ? String(erro).slice(0, 500) : null]);
+      // pedidos do botão atendidos por esta execução
+      await r.reg.query(`update public.sync_pedidos set status = $2, concluido_em = now(), execucao_id = $1
+          where status = 'sincronizando'`, [r.id, ok ? 'concluido' : 'erro']);
+    }
+  } catch (e) {
+    log(`aviso: não consegui registrar a execução (${e.message}).`);
+  } finally {
+    await r.reg.query('select pg_advisory_unlock($1)', [LOCK_SYNC]).catch(() => {});
+    await r.reg.end().catch(() => {});
+  }
 }
 
 async function main() {
   const t0 = Date.now();
-  log(`modo=${MODO}${DRY_RUN ? ' [DRY_RUN]' : ''}${amostra ? ' [amostra]' : ''} filial=${filial}`);
+  log(`modo=${MODO}${DRY_RUN ? ' [DRY_RUN]' : ''}${amostra ? ' [amostra]' : ''} filial=${filial} origem=${ORIGEM}`);
+  const r = await abrirRegistro();
+  if (r.ocupado) {
+    // outra sincronização está rodando: o pedido do botão volta para a fila e é atendido na próxima
+    await r.reg.query("update public.sync_pedidos set status = 'pendente', iniciado_em = null where status = 'sincronizando'").catch(() => {});
+    await r.reg.end().catch(() => {});
+    log('outra sincronização já está rodando; esta foi pulada.');
+    return;
+  }
+  try {
+    await fecharRegistro(r, { ok: true, ...(await executar(t0)) });
+  } catch (e) {
+    await fecharRegistro(r, { ok: false, erro: e?.message || e });
+    throw e;
+  }
+}
+
+async function executar(t0) {
   const linhas = await lerErp();
   log(`ERP: ${linhas.length} produtos lidos (somente leitura).`);
-  if (!linhas.length) { log('nada a fazer.'); return; }
+  if (!linhas.length) { log('nada a fazer.'); return { lidos: 0 }; }
 
   const sb = new pg.Client({ connectionString: env.SUPABASE_DB_URL, ssl: sslSupabase(), connectionTimeoutMillis: 15000 });
   await sb.connect();
@@ -141,8 +197,9 @@ async function main() {
   const mudouCatalogo = MODO === 'completo'
     ? (resultado.novos + resultado.alterados + resultado.zerados) > 0
     : resultado.visibilidadeMudou > 0;
-  if (!DRY_RUN && mudouCatalogo) await dispararBuild(`${MODO}: ${JSON.stringify(resultado)}`);
+  const site = !DRY_RUN && mudouCatalogo ? await dispararBuild(`${MODO}: ${JSON.stringify(resultado)}`) : false;
   log(`concluído em ${((Date.now() - t0) / 1000).toFixed(1)}s.`);
+  return { lidos: linhas.length, resultado, site };
 }
 
 main().catch((e) => {
