@@ -198,9 +198,10 @@ sequenceDiagram
   - **Quando vira `pago`:** só com `status=approved` **e** valor igual ao total.
   - **Pagamentos atrasados:** um aviso atrasado de pagamento antigo não desfaz um aprovado.
   - **Cancelamento:** o cliente não cancela pedido com pagamento aprovado ou em análise.
+  - **Estorno ou chargeback** (migration `0013_estorno.sql`): se o pagamento atual vira `refunded` ou `charged_back` antes de o pedido chegar ao cliente (`pago`, `separando`, `pronto_retirada`), ele é cancelado sozinho. Já `enviado`/`entregue` mantém o status e o painel alerta. Estorno parcial continua `approved` e não cancela.
 - **Painel:**
   - Pedido online sem pagamento não oferece "Iniciar separação", só "Marcar como pago (recebido por fora)" e cancelar. O FarmaRotina segue a mesma regra.
-  - `admin/pedido` mostra o nº e a situação no Mercado Pago, e alerta quando houver pagamento aprovado em pedido cancelado ou estorno.
+  - `admin/pedido` mostra o nº e a situação no Mercado Pago, e alerta quando houver pagamento aprovado em pedido cancelado ou estorno. A lista de pedidos marca "estornado" nos que não foram cancelados.
 - **Regras puras** em `supabase/functions/_shared/mercadopago.ts`, testadas em `supabase/tests/mercadopago.test.mjs` (o Node lê o .ts direto). Nada de "parameter properties" de TypeScript nesse arquivo, porque o Node não as aceita.
 - **Configuração:**
   - Chave **pública** (`PUBLIC_MP_PUBLIC_KEY`) em `site/.env` e na variável `MP_PUBLIC_KEY` do GitHub (Actions → Variables). Sem ela, o checkout mostra "Em breve".

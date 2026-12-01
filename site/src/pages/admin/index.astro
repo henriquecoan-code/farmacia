@@ -40,7 +40,7 @@ import Admin from '../../layouts/Admin.astro';
       const [{ data: resumo }, { data, error }] = await Promise.all([
         sb.rpc('admin_resumo_pedidos'),
         sb.from('pedidos')
-          .select('id, numero, status, pagamento, entrega, total, criado_em, cliente_nome, cliente_telefone, tem_prescricao, endereco, pedido_itens(quantidade)')
+          .select('id, numero, status, pagamento, entrega, total, criado_em, cliente_nome, cliente_telefone, tem_prescricao, endereco, pagamento_status, pedido_itens(quantidade)')
           .in('status', status)
           .order('criado_em', { ascending: filtro !== 'abertos' ? false : true })
           .limit(200),
@@ -70,7 +70,8 @@ import Admin from '../../layouts/Admin.astro';
           <td>${esc(NOME_ENTREGA[p.entrega] ?? p.entrega)}${cidade}</td>
           <td>${esc(NOME_PAGAMENTO[p.pagamento] ?? p.pagamento)}</td>
           <td>${n}${p.tem_prescricao ? ' <span class="tag-receita">receita</span>' : ''}</td>
-          <td><strong>${brl(p.total)}</strong></td>
+          <td><strong>${brl(p.total)}</strong>${['refunded', 'charged_back'].includes(p.pagamento_status) && p.status !== 'cancelado'
+            ? ' <span class="tag-receita" title="Pagamento estornado ou contestado no Mercado Pago">estornado</span>' : ''}</td>
           <td><span class="status status--${esc(p.status)}">${esc(rotuloStatus(p.status, p.pagamento))}</span></td>
         </tr>`;
       }).join('');

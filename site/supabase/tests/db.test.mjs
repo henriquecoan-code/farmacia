@@ -222,6 +222,45 @@ test('pagamento do Mercado Pago: só a service_role grava, e só valor igual ao 
   assert.equal(await parc(1000), 6);
 });
 
+test('estorno ou chargeback de pagamento aprovado cancela o pedido que ainda não chegou ao cliente (0013)', async () => {
+  const pagoOnline = async (pid) => {
+    const [{ r: ped }] = await as('authenticated', U.b, () => rows(
+      `select public.criar_pedido('[{"cod_red": 1, "quantidade": 1}]', 'retirada', 'pix') as r`));
+    await as('service_role', null, () => rows('select public.registrar_pagamento_mp($1, $2, $3, $4, $5, $6, $7)',
+      [ped.id, pid, 'approved', 'accredited', ped.total, 'pix', 1]));
+    return ped;
+  };
+  const aviso = (ped, pid, status) => as('service_role', null, () => rows(
+    'select public.registrar_pagamento_mp($1, $2, $3, $4, $5, $6, $7) as r', [ped.id, pid, status, status, ped.total, 'pix', 1]));
+  const situacao = async (ped) => (await rows('select status, pagamento_status from public.pedidos where id = $1', [ped.id]))[0];
+
+  // pago -> estornado: cancela
+  const p1 = await pagoOnline('mp-est-1');
+  const [{ r }] = await aviso(p1, 'mp-est-1', 'refunded');
+  assert.equal(r.status, 'cancelado');
+  assert.deepEqual(await situacao(p1), { status: 'cancelado', pagamento_status: 'refunded' });
+  const [log] = await rows(`select de, para from public.pedido_status_log where pedido_id = $1 order by id desc limit 1`, [p1.id]);
+  assert.deepEqual(log, { de: 'pago', para: 'cancelado' });
+
+  // separando -> chargeback: cancela
+  const p2 = await pagoOnline('mp-est-2');
+  await as('authenticated', U.equipe, () => rows(`select public.admin_mudar_status($1, 'separando')`, [p2.id]));
+  await aviso(p2, 'mp-est-2', 'charged_back');
+  assert.equal((await situacao(p2)).status, 'cancelado');
+
+  // já entregue: o status fica (o painel mostra o alerta)
+  const p3 = await pagoOnline('mp-est-3');
+  await db.exec(`update public.pedidos set status = 'entregue' where id = '${p3.id}'`);
+  await aviso(p3, 'mp-est-3', 'refunded');
+  assert.deepEqual(await situacao(p3), { status: 'entregue', pagamento_status: 'refunded' });
+
+  // estorno de um pagamento ANTIGO (não o atual) não mexe no pedido
+  const p4 = await pagoOnline('mp-est-4');
+  const [{ r: velho }] = await aviso(p4, 'mp-est-antigo', 'refunded');
+  assert.equal(velho.ignorado, true);
+  assert.deepEqual(await situacao(p4), { status: 'pago', pagamento_status: 'approved' });
+});
+
 test('equipe grava várias fotos em ordem, e a lista é validada (0007)', async () => {
   const fotos = ['produtos/7891234567895.webp', 'https://exemplo.supabase.co/storage/v1/object/public/fotos/produtos/4-1.webp', 'produtos/7891234567895-2.webp'];
   await as('authenticated', U.equipe, () =>
