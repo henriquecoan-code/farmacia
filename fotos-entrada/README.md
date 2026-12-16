@@ -1,5 +1,7 @@
 # Fotos de entrada (produtos)
 
+> Mais fácil: use a página **Fotos** do painel (`/admin/fotos/`) no celular. Esta pasta serve para fotos já tiradas em lote.
+
 Coloque aqui as fotos tiradas no celular, **em pares e em sequência**:
 
 1. foto do **produto** (de frente, apoiado em pé sobre uma folha branca, sem segurar na mão);
