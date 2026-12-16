@@ -1,0 +1,4 @@
+u2netp.onnx: modelo U2-Net-P (tira o fundo das fotos em /admin/fotos/)
+Autores: Xuebin Qin e outros, https://github.com/xuebinqin/U-2-Net
+Licenca: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+Versao ONNX: https://huggingface.co/BritishWerewolf/U-2-Netp (revisao 7112208dbac3a3642496c8d54e2f0f9bb3dc1dc8)

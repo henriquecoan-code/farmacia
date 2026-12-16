@@ -256,7 +256,14 @@ sequenceDiagram
 - **Log:** `%LOCALAPPDATA%\FarmaciaSync\logs\sync-<modo>-AAAA-MM.log`.
 - **Monitoramento (healthchecks.io):** com `C:\Keys\healthchecks.json` (`{ "sync-estoque": "https://hc-ping.com/…", "sync-completo": "…" }`), cada execução agendada avisa o início, o sucesso ou a falha, com as últimas linhas do log. O workflow `site.yml` avisa pela URL do secret `HEALTHCHECK_SITE`. Sem o arquivo ou o secret, nada é avisado.
 
-### Fotos de produtos
+### Fotos pelo celular (`/admin/fotos/`)
+- **Uso:** bipar o código de barras (ou buscar pelo nome), fotografar, conferir e publicar. Só para a equipe, como o resto do painel.
+- `scripts/leitor-codigo.ts`: câmera e leitura do EAN (BarcodeDetector do Chrome; sem ele, `zxing-wasm`).
+- `scripts/foto-ia.ts`: tira o fundo **no próprio celular** com a U²-Net-P (`public/ia/u2netp.onnx`, Apache 2.0) no `onnxruntime-web` e monta 800×800, fundo branco, produto em 82%, WebP 82. Baixa uns 20 MB no primeiro uso e depois fica no cache. Não usar o `@imgly` aqui: a licença AGPL não permite no navegador.
+- **Publicar:** envia ao bucket `fotos` e grava `produtos.fotos` por `admin_atualizar_produto`, trocando a principal (a antiga sai do Storage) ou juntando mais uma. Aparece na loja no próximo build.
+- Não precisou de migration nem de chave nova.
+
+### Fotos de produtos por fotos-entrada/ (modo antigo, continua funcionando)
 1. Fotografar no celular duas fotos por produto, em sequência: o produto e depois o código de barras.
 2. Enviar para `fotos-entrada/`.
 3. `.github/workflows/fotos-produtos.yml` roda `site/scripts/fotos-produtos.mjs`:
@@ -328,5 +335,5 @@ sequenceDiagram
 | Publicar as funções do pagamento | `.\site\scripts\run-funcoes.ps1` (segredos em `C:\Keys`; `-SoFuncoes` só republica o código) |
 | Sincronizar o ERP | `.\site\scripts\run-sync-erp.ps1 [-Modo estoque] [-DryRun]` (com VPN) |
 | Regras de bloqueio de produto | `config/product-filters.json` |
-| Fotos | Enviar para `fotos-entrada/` (Action) ou rodar `node scripts/fotos-produtos.mjs` dentro de `site/` |
+| Fotos | Pelo celular, em `/admin/fotos/`; ou enviar para `fotos-entrada/` (Action) ou rodar `node scripts/fotos-produtos.mjs` dentro de `site/` |
 | Ver o site | `cd site && npm run build && npm run preview` (ou a configuração "site-novo" em `.claude/launch.json`) |

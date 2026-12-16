@@ -1,0 +1,415 @@
+---
+// Fotos pelo celular: bipar o código de barras, fotografar o produto, conferir o fundo branco e publicar.
+// Substitui o envio de pares de fotos para fotos-entrada/ (que continua funcionando).
+import Admin from '../../layouts/Admin.astro';
+import { fotosPorEan } from '../../lib/catalogo';
+// Fotos tiradas na farmácia (public/produtos/<EAN>.webp): valem para quem ainda não tem foto no painel
+const fotosFarmacia = JSON.stringify(Object.fromEntries(fotosPorEan()));
+---
+<Admin title="Fotos" ativo="fotos">
+  <div class="fotos">
+    <h1>Fotos dos produtos</h1>
+    <ol class="passos" data-passos aria-label="Passos">
+      <li data-passo="ler">1. Bipar</li><li data-passo="foto">2. Fotografar</li><li data-passo="conferir">3. Conferir</li>
+    </ol>
+
+    <section class="produto painel" data-produto hidden>
+      <div class="produto__txt"><strong data-p-nome></strong><small data-p-sub></small><span data-p-avisos></span></div>
+      <div class="produto__fotos" data-p-fotos></div>
+    </section>
+
+    <div class="quadro" data-quadro>
+      <video data-video playsinline muted></video>
+      <img data-resultado alt="Foto pronta" hidden />
+      <div class="mira" data-mira></div>
+      <div class="espera" data-espera hidden><span data-espera-txt></span></div>
+      <button type="button" class="btn btn--primario ligar" data-ligar>Ligar a câmera</button>
+      <button type="button" class="luz" data-luz hidden aria-label="Lanterna" aria-pressed="false">🔦</button>
+    </div>
+    <p class="msg" data-msg role="status" hidden></p>
+
+    <!-- 1. bipar -->
+    <div data-tela="ler">
+      <p class="nota">Aponte para o código de barras do produto.</p>
+      <form class="busca" data-busca>
+        <input name="q" type="search" placeholder="Sem código? Nome, código ou EAN" autocomplete="off" enterkeyhint="search" aria-label="Buscar produto" />
+        <button class="btn btn--secundario" type="submit">Buscar</button>
+      </form>
+      <ul class="achados" data-achados></ul>
+    </div>
+
+    <!-- 2. fotografar -->
+    <div data-tela="foto" hidden>
+      <button type="button" class="btn btn--primario largo" data-tirar>Tirar a foto</button>
+      <div class="dupla">
+        <label class="btn btn--secundario">Câmera do celular<input type="file" accept="image/*" capture="environment" data-arquivo hidden /></label>
+        <label class="btn btn--secundario">Galeria<input type="file" accept="image/*" data-arquivo hidden /></label>
+      </div>
+      <button type="button" class="btn--link" data-outro>← Outro produto</button>
+      <p class="nota">Produto de frente e em pé, com boa luz e nada cobrindo. O fundo é retirado sozinho.</p>
+    </div>
+
+    <!-- 3. conferir -->
+    <div data-tela="conferir" hidden>
+      <div class="dupla">
+        <button type="button" class="btn btn--secundario" data-refazer>Tirar de novo</button>
+        <button type="button" class="btn btn--secundario" data-girar>Girar ↻</button>
+      </div>
+      <label class="opcao"><input type="checkbox" data-manter-fundo /> Manter o fundo original (se a foto cortou parte do produto)</label>
+      <fieldset class="onde" data-onde hidden>
+        <legend>Este produto já tem foto</legend>
+        <label class="opcao"><input type="radio" name="onde" value="trocar" checked /> Trocar a foto principal</label>
+        <label class="opcao"><input type="radio" name="onde" value="juntar" /> Adicionar mais uma foto (verso, lado)</label>
+      </fieldset>
+      <button type="button" class="btn btn--primario largo" data-publicar>Publicar no produto</button>
+    </div>
+
+    <!-- publicado -->
+    <div data-tela="pronto" hidden>
+      <button type="button" class="btn btn--primario largo" data-proximo>Próximo produto</button>
+      <button type="button" class="btn btn--secundario largo" data-mais>Mais uma foto deste produto</button>
+    </div>
+  </div>
+
+  <script id="fotos-farmacia" type="application/json" set:html={fotosFarmacia}></script>
+
+  <script>
+    import { exigirEquipe } from '../../scripts/admin';
+    import { cliente, esc, mensagemErro } from '../../scripts/sessao';
+    import { urlFoto } from '../../lib/url';
+    import { abrirCamera, erroCamera, lerCodigos, normalizarEan } from '../../scripts/leitor-codigo';
+    import { comFundo, girar, novaTela, paraWebp, prepararIa, tirarFundo } from '../../scripts/foto-ia';
+
+    await exigirEquipe();
+    const sb = cliente();
+    const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+    const fotosFarmacia: Record<string, string> = JSON.parse($('#fotos-farmacia').textContent || '{}');
+    const MAX_FOTOS = 8;
+    const LADO_FOTO = 1600; // maior lado da foto que vai para a IA
+    const COLUNAS = 'cod_red, nome, laboratorio, ean, estoque, pendente, publicado, liberado_manual, fotos';
+    type Produto = { cod_red: number; nome: string; laboratorio: string | null; ean: string | null; estoque: number; pendente: boolean; publicado: boolean; liberado_manual: boolean; fotos: string[] };
+    type Tela = 'ler' | 'foto' | 'conferir' | 'pronto';
+
+    const video = $<HTMLVideoElement>('[data-video]');
+    const resultado = $<HTMLImageElement>('[data-resultado]');
+    const msg = $('[data-msg]');
+    const manterFundo = $<HTMLInputElement>('[data-manter-fundo]');
+    const botaoPublicar = $<HTMLButtonElement>('[data-publicar]');
+    let tela: Tela = 'ler';
+    let produto: Produto | null = null;
+    let original: HTMLCanvasElement | null = null; // foto como foi tirada
+    let semFundo: HTMLCanvasElement | null = null; // resultado da IA
+    let pronta: HTMLCanvasElement | null = null;   // a que está na tela e vai ser publicada
+    let voltas = 0;                                // giros de 90° pedidos
+    let ocupado = false;
+    let ultimoCodigo = '';
+    let ultimoVisto = 0;
+
+    const avisar = (t = '', tipo: 'ok' | 'erro' = 'erro') => { msg.hidden = !t; msg.textContent = t; msg.className = `msg msg--${tipo}`; };
+    const esperar = (t = '') => { $('[data-espera]').hidden = !t; $('[data-espera-txt]').textContent = t; };
+
+    const eans = (p: Produto) => String(p.ean ?? '').split(',').map(normalizarEan).filter(Boolean);
+    /** Fotos como o site mostra: as do painel ou, sem nenhuma, a tirada na farmácia. */
+    const fotosNoSite = (p: Produto): string[] => {
+      if (p.fotos?.length) return p.fotos;
+      const f = eans(p).map((e) => fotosFarmacia[e]).find(Boolean);
+      return f ? [f] : [];
+    };
+
+    function mostrar(t: Tela) {
+      tela = t;
+      document.querySelectorAll<HTMLElement>('[data-tela]').forEach((e) => { e.hidden = e.dataset.tela !== t; });
+      document.querySelectorAll<HTMLElement>('[data-passo]').forEach((e) => e.classList.toggle('atual', e.dataset.passo === t));
+      const comFoto = t === 'conferir' || t === 'pronto';
+      resultado.hidden = !comFoto;
+      $('[data-mira]').hidden = comFoto;
+      $('[data-mira]').classList.toggle('mira--foto', t === 'foto');
+      $('[data-ligar]').hidden = comFoto || !!fluxo;
+      $('[data-luz]').hidden = comFoto || !temLuz;
+      $('[data-produto]').hidden = !produto;
+    }
+
+    // ---------- câmera
+    let fluxo: MediaStream | null = null;
+    let temLuz = false;
+    let pararLeitura = () => {};
+
+    async function ligar() {
+      const b = $<HTMLButtonElement>('[data-ligar]');
+      if (fluxo || b.disabled) return;
+      b.disabled = true;
+      b.textContent = 'Abrindo… permita o uso da câmera';
+      avisar();
+      try {
+        fluxo = await abrirCamera();
+        video.muted = true;
+        video.srcObject = fluxo;
+        await video.play();
+      } catch (e) {
+        desligar();
+        avisar(erroCamera(e));
+        return;
+      }
+      const meu = fluxo;
+      const trilha = meu.getVideoTracks()[0];
+      trilha.onended = () => { if (fluxo === meu) desligar(); };
+      temLuz = !!(trilha.getCapabilities?.() as any)?.torch;
+      pararLeitura = lerCodigos(video, () => tela === 'ler' && !ocupado, leu,
+        () => avisar('O leitor de código de barras não carregou. Busque o produto pelo nome ou código.'));
+      prepararIa().catch(() => {}); // já vai baixando; se falhar, tenta de novo na foto
+      mostrar(tela);
+    }
+    function desligar() {
+      pararLeitura();
+      fluxo?.getTracks().forEach((t) => t.stop());
+      fluxo = null;
+      temLuz = false;
+      const b = $<HTMLButtonElement>('[data-ligar]');
+      b.disabled = false;
+      b.textContent = 'Ligar a câmera';
+      mostrar(tela);
+    }
+    $('[data-ligar]').addEventListener('click', ligar);
+    $('[data-luz]').addEventListener('click', async () => {
+      const b = $('[data-luz]');
+      const acesa = b.getAttribute('aria-pressed') !== 'true';
+      await fluxo?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: acesa } as any] }).then(() => b.setAttribute('aria-pressed', String(acesa))).catch(() => {});
+    });
+    window.addEventListener('pagehide', desligar);
+
+    // ---------- 1. produto
+    async function leu(codigo: string) {
+      const agora = Date.now();
+      const repetido = codigo === ultimoCodigo && agora - ultimoVisto < 2500;
+      ultimoCodigo = codigo;
+      ultimoVisto = agora;
+      if (repetido) return;
+      navigator.vibrate?.(60);
+      await procurar(codigo, true);
+    }
+
+    async function procurar(q: string, bipado = false) {
+      if (ocupado) return;
+      ocupado = true;
+      const lista = $('[data-achados]');
+      lista.innerHTML = '';
+      avisar();
+      esperar('Procurando o produto…');
+      try {
+        let c = sb.from('produtos').select(COLUNAS).order('nome').limit(30);
+        const digitos = /^\d+$/.test(q);
+        if (digitos && (bipado || q.length >= 8)) c = c.ilike('ean', `%${normalizarEan(q)}%`);
+        else if (digitos) c = c.eq('cod_red', Number(q));
+        else c = c.ilike('nome', `%${q.replace(/[%_]/g, '').split(/\s+/).join('%')}%`);
+        const { data, error } = await c;
+        if (error) throw error;
+        let achados = (data ?? []) as Produto[];
+        if (digitos && (bipado || q.length >= 8)) achados = achados.filter((p) => eans(p).includes(normalizarEan(q)));
+        if (!achados.length) {
+          avisar(digitos ? `O código ${q} não está no site. Controlados, antimicrobianos e inativos não entram; produto novo entra na próxima sincronização.` : 'Nenhum produto encontrado com esse nome.');
+        } else if (achados.length === 1) escolher(achados[0]);
+        else {
+          lista.innerHTML = achados.map((p, i) => `<li><button type="button" data-i="${i}"><strong>${esc(p.nome)}</strong><small>Cód. ${p.cod_red}${p.laboratorio ? ` · ${esc(p.laboratorio)}` : ''}${fotosNoSite(p).length ? '' : ' · sem foto'}</small></button></li>`).join('');
+          lista.onclick = (ev) => { const b = (ev.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) escolher(achados[Number(b.dataset.i)]); };
+        }
+      } catch (e) { avisar(mensagemErro(e)); } finally { esperar(); ocupado = false; }
+    }
+    $<HTMLFormElement>('[data-busca]').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const q = String(new FormData(ev.currentTarget as HTMLFormElement).get('q') || '').trim();
+      (document.activeElement as HTMLElement | null)?.blur();
+      if (q.length >= 2) procurar(q);
+    });
+
+    function escolher(p: Produto) {
+      produto = p;
+      $('[data-achados]').innerHTML = '';
+      $<HTMLFormElement>('[data-busca]').reset();
+      desenharProduto();
+      avisar();
+      mostrar('foto');
+    }
+    function desenharProduto() {
+      if (!produto) return;
+      const p = produto;
+      const fotos = fotosNoSite(p);
+      $('[data-p-nome]').textContent = p.nome;
+      $('[data-p-sub]').textContent = [`Cód. ${p.cod_red}`, p.laboratorio, fotos.length ? `${fotos.length} foto(s)` : 'sem foto'].filter(Boolean).join(' · ');
+      const avisos = [!p.publicado && 'oculto na loja', p.pendente && !p.liberado_manual && 'bloqueado pelos filtros', p.estoque <= 0 && 'sem estoque'].filter(Boolean);
+      $('[data-p-avisos]').textContent = avisos.length ? `Agora não aparece no site: ${avisos.join(', ')}.` : '';
+      $('[data-p-fotos]').innerHTML = fotos.slice(0, 3).map((f) => `<img src="${esc(urlFoto(f))}" alt="Foto atual" width="56" height="56" />`).join('');
+    }
+
+    // ---------- 2. foto
+    $('[data-tirar]').addEventListener('click', async () => {
+      if (!fluxo) { await ligar(); return; }
+      if (video.readyState < 2) return;
+      // o quadrado do meio, igual ao que aparece na tela
+      const lado = Math.min(video.videoWidth, video.videoHeight);
+      const c = novaTela(Math.min(lado, LADO_FOTO), Math.min(lado, LADO_FOTO));
+      c.getContext('2d')!.drawImage(video, (video.videoWidth - lado) / 2, (video.videoHeight - lado) / 2, lado, lado, 0, 0, c.width, c.height);
+      await tratar(c);
+    });
+    document.querySelectorAll<HTMLInputElement>('[data-arquivo]').forEach((i) => i.addEventListener('change', async () => {
+      const f = i.files?.[0];
+      i.value = '';
+      if (!f) return;
+      try {
+        const bmp = await createImageBitmap(f); // já vem na posição certa (EXIF)
+        const escala = Math.min(1, LADO_FOTO / Math.max(bmp.width, bmp.height));
+        const c = novaTela(bmp.width * escala, bmp.height * escala);
+        const ctx = c.getContext('2d')!;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(bmp, 0, 0, c.width, c.height);
+        bmp.close();
+        await tratar(c);
+      } catch { avisar('Não consegui abrir essa imagem. Use JPG, PNG ou WebP.'); }
+    }));
+    $('[data-outro]').addEventListener('click', recomecar);
+
+    async function tratar(foto: HTMLCanvasElement) {
+      if (ocupado) return;
+      ocupado = true;
+      original = foto;
+      semFundo = null;
+      voltas = 0;
+      manterFundo.checked = false;
+      manterFundo.disabled = false;
+      avisar();
+      resultado.src = comFundo(foto).toDataURL('image/webp', 0.8);
+      mostrar('conferir');
+      botaoPublicar.disabled = true;
+      esperar('Tirando o fundo…');
+      await new Promise((r) => setTimeout(r, 50)); // deixa a tela atualizar antes do trabalho pesado
+      try {
+        const r = await tirarFundo(foto);
+        semFundo = r.foto;
+        if (r.cortado) avisar('O produto encosta na borda e pode ter saído cortado. Afaste um pouco e tire de novo.');
+      } catch (e: any) {
+        console.error(e);
+        // sem a IA dá para publicar com o fundo original
+        manterFundo.checked = true;
+        manterFundo.disabled = true;
+        avisar(/não encontrou/.test(e?.message) ? e.message : 'Não consegui tirar o fundo. Confira a internet e tire de novo, ou publique com o fundo original.');
+      } finally { esperar(); ocupado = false; }
+      desenharPronta();
+    }
+    function desenharPronta() {
+      if (!original) return;
+      pronta = manterFundo.checked || !semFundo ? comFundo(original) : semFundo;
+      for (let i = 0; i < voltas % 4; i++) pronta = girar(pronta);
+      resultado.src = pronta.toDataURL('image/webp', 0.9);
+      const n = produto ? fotosNoSite(produto).length : 0;
+      $('[data-onde]').hidden = !n;
+      const juntar = $<HTMLInputElement>('[name="onde"][value="juntar"]');
+      juntar.disabled = n >= MAX_FOTOS;
+      botaoPublicar.disabled = false;
+    }
+    manterFundo.addEventListener('change', desenharPronta);
+    $('[data-girar]').addEventListener('click', () => { if (!ocupado) { voltas++; desenharPronta(); } });
+    $('[data-refazer]').addEventListener('click', () => { if (!ocupado) { avisar(); mostrar('foto'); } });
+
+    // ---------- 3. publicar
+    /** Caminho no bucket "fotos" de uma URL do Storage (null para as fotos tiradas na farmácia). */
+    const caminhoStorage = (f: string) => { const m = /\/storage\/v1\/object\/public\/fotos\/(.+)$/.exec(f); return m ? decodeURIComponent(m[1]) : null; };
+
+    botaoPublicar.addEventListener('click', async () => {
+      if (!produto || !pronta || ocupado) return;
+      ocupado = true;
+      botaoPublicar.disabled = true;
+      avisar();
+      esperar('Enviando…');
+      const cod = produto.cod_red;
+      let caminho = '';
+      try {
+        const blob = await paraWebp(pronta);
+        // lista de agora: alguém pode ter mexido nas fotos pelo painel enquanto isso
+        const { data: atual, error: e1 } = await sb.from('produtos').select(COLUNAS).eq('cod_red', cod).single();
+        if (e1) throw e1;
+        const antes = fotosNoSite(atual as Produto);
+        const juntar = antes.length > 0 && $<HTMLInputElement>('[name="onde"][value="juntar"]').checked;
+        if (juntar && antes.length >= MAX_FOTOS) throw new Error('fotos_invalidas');
+        const novo = `produtos/${cod}-${Date.now()}.webp`;
+        const { error: e2 } = await sb.storage.from('fotos').upload(novo, blob, { contentType: 'image/webp', upsert: false });
+        if (e2) throw e2;
+        caminho = novo;
+        const url = sb.storage.from('fotos').getPublicUrl(novo).data.publicUrl;
+        const fotos = juntar ? [...antes, url] : [url, ...antes.slice(1)];
+        const { error: e3 } = await sb.rpc('admin_atualizar_produto', { p_cod_red: cod, p_dados: { fotos } });
+        if (e3) throw e3;
+        caminho = '';
+        const trocada = !juntar && antes[0] ? caminhoStorage(antes[0]) : null;
+        if (trocada && !fotos.includes(antes[0])) await sb.storage.from('fotos').remove([trocada]).catch(() => {});
+        produto = { ...(atual as Produto), fotos };
+        desenharProduto();
+        avisar(`Foto publicada em ${produto.nome}. Aparece na loja na próxima atualização do site.`, 'ok');
+        mostrar('pronto');
+      } catch (e) {
+        if (caminho) await sb.storage.from('fotos').remove([caminho]).catch(() => {}); // enviada mas não ligada ao produto
+        avisar(mensagemErro(e));
+        botaoPublicar.disabled = false;
+      } finally { esperar(); ocupado = false; }
+    });
+
+    function recomecar() {
+      if (ocupado) return;
+      produto = null;
+      original = semFundo = pronta = null;
+      ultimoVisto = Date.now(); // o código que ainda está na frente da câmera não conta de novo
+      $<HTMLInputElement>('[name="onde"][value="trocar"]').checked = true;
+      avisar();
+      mostrar('ler');
+    }
+    $('[data-proximo]').addEventListener('click', recomecar);
+    $('[data-mais]').addEventListener('click', () => {
+      $<HTMLInputElement>('[name="onde"][value="juntar"]').checked = true;
+      avisar();
+      mostrar('foto');
+    });
+
+    mostrar('ler');
+  </script>
+</Admin>
+
+<style>
+  .fotos { max-width: 520px; margin: 0 auto; display: grid; gap: 12px; }
+  .fotos h1 { margin: 0; font-size: 1.3rem; }
+  .fotos [data-tela] { display: grid; gap: 10px; }
+  .fotos [hidden] { display: none !important; }
+  .nota { color: var(--texto-3); font-size: .88rem; margin: 0; }
+  .passos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; list-style: none; margin: 0; padding: 0; font-size: .82rem; text-align: center; }
+  .passos li { padding: 6px; border-radius: 999px; background: #e2e8f0; color: var(--texto-3); }
+  .passos .atual { background: var(--azul); color: #fff; font-weight: 700; }
+
+  .quadro { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: #0f172a; }
+  .quadro video, .quadro img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .quadro img { background: #fff; object-fit: contain; }
+  .mira { position: absolute; inset: 32% 12%; border: 3px solid rgb(255 255 255 / .85); border-radius: 12px; pointer-events: none; }
+  .mira--foto { inset: 9%; border-style: dashed; border-width: 2px; }
+  /* centralizado sem transform: um :active com transform tiraria o botão de baixo do dedo */
+  .ligar { position: absolute; inset: 0; margin: auto; width: max-content; max-width: 90%; height: 52px; }
+  .luz { position: absolute; top: 10px; right: 10px; width: 46px; height: 46px; border: 0; border-radius: 999px; background: rgb(15 23 42 / .6); font-size: 1.2rem; cursor: pointer; }
+  .luz[aria-pressed='true'] { background: #facc15; }
+  .espera { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(15 23 42 / .55); color: #fff; font-weight: 700; }
+
+  .produto { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; }
+  .produto__txt { display: grid; gap: 2px; min-width: 0; }
+  .produto__txt small { color: var(--texto-3); }
+  .produto__txt span { color: var(--ambar); font-size: .8rem; font-weight: 600; }
+  .produto__fotos { display: flex; gap: 4px; flex: none; }
+  .produto__fotos :global(img) { width: 56px; height: 56px; object-fit: contain; border: 1px solid var(--borda); border-radius: 8px; background: #fff; }
+
+  .busca { display: flex; gap: 8px; }
+  .busca input { flex: 1; min-width: 0; height: 44px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 12px; font: inherit; font-size: 16px; }
+  .achados { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .achados :global(button) { width: 100%; text-align: left; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
+  .achados :global(small) { color: var(--texto-3); }
+  .largo { width: 100%; min-height: 54px; font-size: 1.05rem; }
+  .dupla { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .dupla .btn { cursor: pointer; text-align: center; justify-content: center; }
+  .opcao { display: flex; align-items: center; gap: 8px; font-size: .92rem; min-height: 32px; }
+  .opcao input { width: 19px; height: 19px; accent-color: var(--azul); flex: none; }
+  .onde { border: 1px solid var(--borda); border-radius: 10px; padding: 6px 12px; margin: 0; background: #fff; }
+  .onde legend { font-size: .82rem; color: var(--texto-3); padding: 0 4px; }
+  .msg { margin: 0; }
+</style>
