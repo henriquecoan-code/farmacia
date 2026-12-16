@@ -15,7 +15,7 @@ O site antigo (HTML + Firebase) foi removido em 11/2026 e continua disponível n
 - **O que é vendido:** medicamentos isentos de prescrição e de tarja vermelha comum, perfumaria, suplementos e correlatos. **Controle especial (Portaria 344) e antimicrobianos nunca entram no site**; o filtro fica na leitura do ERP.
 - **Conta do cliente:** cadastro com e-mail e senha, endereços, pedidos, exportação dos dados e exclusão da conta (LGPD).
 - **Carrinho e pedido:** o preço e o estoque são conferidos de novo no banco, e o total do pedido é calculado no banco (função `criar_pedido`), nunca no navegador. Pagamento na entrega ou retirada, ou pelo site com **cartão de crédito/débito (até 6x sem juros) ou Pix pelo Mercado Pago**: o formulário do Mercado Pago aparece na página do pedido, e o valor cobrado é sempre o total calculado no banco.
-- **Painel da equipe (`/admin/`):** fila de pedidos, separação, mudança de situação, impressão e edição dos produtos (publicar, destaque, descrição, foto, tipo de venda). Os pedidos também aparecem no FarmaRotina.
+- **Painel da equipe (`/admin/`):** fila de pedidos, separação, mudança de situação, impressão e edição dos produtos (publicar, destaque, descrição, foto, tipo de venda) e fotos dos produtos pelo celular (`/admin/fotos/`). Os pedidos também aparecem no FarmaRotina.
 
 ## Rodar no computador
 
@@ -74,7 +74,9 @@ Os comandos rodam **da raiz do projeto**, com a VPN ligada quando leem o ERP. As
 
 **Monitoramento:** com o arquivo `C:\Keys\healthchecks.json` (um endereço do [healthchecks.io](https://healthchecks.io) para `sync-estoque` e outro para `sync-completo`) e o secret `HEALTHCHECK_SITE` no GitHub, cada execução avisa o painel, que manda e-mail se algo falhar ou deixar de rodar.
 
-**Fotos de produtos:** envie para a pasta `fotos-entrada/` duas fotos por produto, em sequência (o produto e depois o código de barras). O workflow **Fotos de produtos** trata as imagens e as liga ao produto pelo código de barras.
+**Fotos de produtos pelo celular:** no painel, aba **Fotos** (`/admin/fotos/`, de preferência no Chrome do Android): bipe o código de barras (ou busque pelo nome), fotografe, confira e publique. O fundo é retirado no próprio celular (no primeiro uso baixa uns 20 MB) e a foto vai direto para o produto, trocando a principal ou somando mais uma. Na loja, ela aparece na próxima publicação do site. Controlados e antimicrobianos não aparecem, porque não vão para o site.
+
+**Fotos em lote (modo antigo, continua valendo):** envie para a pasta `fotos-entrada/` duas fotos por produto, em sequência (o produto e depois o código de barras). O workflow **Fotos de produtos** trata as imagens e as liga ao produto pelo código de barras.
 
 ## Pagamento online (Mercado Pago)
 
