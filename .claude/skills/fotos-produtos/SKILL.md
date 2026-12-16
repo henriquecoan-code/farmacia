@@ -5,6 +5,8 @@ description: Trata as fotos de produtos tiradas no celular (foto do produto + fo
 
 # Fotos de produtos (site novo da farmácia)
 
+**Caminho principal:** a página `/admin/fotos/` do painel, no celular: bipa o código de barras, fotografa, tira o fundo na hora e publica direto no produto (ver "Fotos pelo celular" em `docs/CODEBASE_MAP.md`). O fluxo abaixo, por `fotos-entrada/`, continua valendo para fotos já tiradas em lote.
+
 ## Como funciona
 
 1. O usuário tira, no celular, **duas fotos em sequência por produto**: primeiro o **produto**, depois o **código de barras**.
